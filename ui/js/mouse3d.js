@@ -104,8 +104,42 @@ function build(logoColor) {
   logo.rotation.x = -Math.PI / 2 - 0.08;
   logo.rotation.z = Math.PI / 6;
 
-  group.position.y = -1.6;
+  const c = new THREE.Box3().setFromObject(group).getCenter(new THREE.Vector3());
+  group.position.sub(c);
   return group;
+}
+
+const MODEL_URL = '../models/hades.glb';   // the owner's mesh, if present; otherwise the built-in model
+
+// Tag every mesh with the button it belongs to (its own name or a parent's), and give buttons their own material.
+function tagButtons(root, index) {
+  const pickable = [];
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    let a = o;
+    while (a && !(a.name in index)) a = a.parent;
+    if (!a) return;
+    o.userData.button = a.name;
+    o.material = (Array.isArray(o.material) ? o.material[0] : o.material).clone();
+    if (!o.material.emissive) o.material = new THREE.MeshStandardMaterial({ color: o.material.color || 0x26292e });
+    pickable.push(o);
+  });
+  return pickable;
+}
+
+async function loadMesh() {
+  const head = await fetch(MODEL_URL, { method: 'HEAD' }).catch(() => null);
+  if (!head || !head.ok) return null;
+  const { GLTFLoader } = await import('../vendor/loaders/GLTFLoader.js');
+  const gltf = await new GLTFLoader().loadAsync(MODEL_URL);
+  const g = gltf.scene;
+  // centre it on the floor, longest side ~12.6 units like the built-in model
+  const box = new THREE.Box3().setFromObject(g), size = box.getSize(new THREE.Vector3());
+  const s = 12.6 / Math.max(size.x, size.y, size.z);
+  g.scale.setScalar(s);
+  const c = new THREE.Box3().setFromObject(g).getCenter(new THREE.Vector3());
+  g.position.sub(c);
+  return g;
 }
 
 export function mountMouse(view, { names, labels, describe, onPick, logoColor = [232, 70, 44] }) {
@@ -122,23 +156,32 @@ export function mountMouse(view, { names, labels, describe, onPick, logoColor = 
   renderer.toneMappingExposure = 1.25;
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
-  camera.position.set(-20, 9.5, -16);
-  camera.lookAt(0, -0.2, -0.4);
+  const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 200);
+  const VIEW_DIR = new THREE.Vector3(-20, 9.5, -16).normalize();   // diagonal front-left, slightly above
   scene.add(new THREE.HemisphereLight(0xdde3ea, 0x101010, 1.1));
   const key = new THREE.DirectionalLight(0xffffff, 2.0); key.position.set(-6, 10, -4); scene.add(key);
   const rim = new THREE.DirectionalLight(0xe8462c, 0.45); rim.position.set(6, 3, 8); scene.add(rim);
 
   const rgb = (c) => `rgb(${c[0]},${c[1]},${c[2]})`;
-  const mouse = build(rgb(logoColor));
-  scene.add(mouse);
   const index = Object.fromEntries(Object.entries(names).map(([i, n]) => [n, Number(i)]));
-  const pickable = mouse.children.filter((m) => m.name in index);
+  const holder = new THREE.Group();
+  scene.add(holder);
+  let mouse = null, pickable = [], radius = 7;
+  const use = (model) => {
+    holder.clear();
+    mouse = model;
+    holder.add(mouse);
+    pickable = tagButtons(mouse, index);
+    radius = new THREE.Box3().setFromObject(mouse).getBoundingSphere(new THREE.Sphere()).radius;
+    lastW = 0;                                       // re-fit the camera
+    paint();
+  };
 
   let hovered = null, selected = null;
   const paint = () => pickable.forEach((m) => {
-    const on = m === selected, hov = m === hovered && index[m.name] !== 0;
-    m.material.emissive.copy(on ? ACCENT : hov ? ACCENT : new THREE.Color(0));
+    const b = m.userData.button;
+    const on = b === selected, hov = b === hovered && index[b] !== 0;
+    m.material.emissive.copy(on || hov ? ACCENT : new THREE.Color(0));
     m.material.emissiveIntensity = on ? 0.55 : hov ? 0.25 : 0;
   });
 
@@ -149,8 +192,8 @@ export function mountMouse(view, { names, labels, describe, onPick, logoColor = 
     const r = canvas.getBoundingClientRect();
     ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
-    const h = ray.intersectObjects(mouse.children, false)[0];
-    return h && h.object.name in index ? h.object : null;
+    const h = ray.intersectObject(holder, true).find((x) => x.object.visible);
+    return h?.object.userData.button || null;
   };
   canvas.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, yaw, pitch, moved: false }; canvas.setPointerCapture(e.pointerId); });
   canvas.addEventListener('pointermove', (e) => {
@@ -163,12 +206,12 @@ export function mountMouse(view, { names, labels, describe, onPick, logoColor = 
       canvas.style.cursor = 'grabbing';
       return;
     }
-    const m = hit(e);
-    if (m !== hovered) { hovered = m; paint(); }
-    canvas.style.cursor = m ? 'pointer' : 'grab';
-    if (m) {
-      const i = index[m.name];
-      tip.textContent = `${labels[m.name] || m.name}: ${i === 0 ? 'fixed' : describe(i)}`;
+    const b = hit(e);
+    if (b !== hovered) { hovered = b; paint(); }
+    canvas.style.cursor = b ? 'pointer' : 'grab';
+    if (b) {
+      const i = index[b];
+      tip.textContent = `${labels[b] || b}: ${i === 0 ? 'fixed' : describe(i)}`;
       const r = view.getBoundingClientRect();
       tip.style.left = e.clientX - r.left + 'px'; tip.style.top = e.clientY - r.top - 26 + 'px'; tip.style.display = '';
     } else tip.style.display = 'none';
@@ -176,31 +219,40 @@ export function mountMouse(view, { names, labels, describe, onPick, logoColor = 
   canvas.addEventListener('pointerup', (e) => {
     const wasDrag = drag?.moved;
     drag = null; canvas.style.cursor = 'grab';
-    if (!wasDrag) { const m = hit(e); if (m) onPick(index[m.name]); }
+    if (!wasDrag) { const b = hit(e); if (b) onPick(index[b]); }
   });
   canvas.addEventListener('pointerleave', () => { hovered = null; tip.style.display = 'none'; paint(); });
 
+  // Fit the whole model in whatever space the page gives the view.
   let lastW = 0, lastH = 0;
   const resize = () => {
     const w = view.clientWidth, h = view.clientHeight;
     if (!w || !h || (w === lastW && h === lastH)) return;
     lastW = w; lastH = h;
     renderer.setSize(w, h, false);
-    camera.aspect = w / h; camera.updateProjectionMatrix();
+    camera.aspect = w / h;
+    const vFov = (camera.fov * Math.PI) / 180, hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
+    const dist = (radius * 0.86) / Math.sin(Math.min(vFov, hFov) / 2);
+    camera.position.copy(VIEW_DIR).multiplyScalar(dist);
+    camera.lookAt(0, 0, 0);
+    camera.updateProjectionMatrix();
   };
   const loop = () => {
     if (!view.isConnected) { renderer.dispose(); return; }
     resize();
-    mouse.rotation.y += (yaw - mouse.rotation.y) * 0.2;
-    mouse.rotation.x += (pitch - mouse.rotation.x) * 0.2;
+    holder.rotation.y += (yaw - holder.rotation.y) * 0.2;
+    holder.rotation.x += (pitch - holder.rotation.x) * 0.2;
     renderer.render(scene, camera);
     requestAnimationFrame(loop);
   };
+
+  use(build(rgb(logoColor)));
   loop();
+  loadMesh().then((g) => { if (g) use(g); }).catch((err) => console.warn('Could not load models/hades.glb:', err));
 
   return {
-    select(i) { selected = pickable.find((m) => index[m.name] === Number(i)) || null; paint(); },
+    select(i) { selected = names[i] ?? null; paint(); },
     update() { /* tooltip text is computed on hover */ },
-    setLogoColor(c) { mouse.getObjectByName('logo').material.emissive.set(rgb(c)); },
+    setLogoColor(c) { mouse?.getObjectByName('logo')?.material?.emissive?.set(rgb(c)); },
   };
 }

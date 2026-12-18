@@ -59,3 +59,13 @@ def test_macro_cmds_len():
 def test_macro_too_long():
     with pytest.raises(MacroTooLong):
         encode_macro([(1, 4), (2, 4)] * 40, 1)
+
+
+def test_current_dpi_cmd():
+    from hades.protocol import current_dpi_cmd, descramble
+    kind, data = current_dpi_cmd(2)
+    assert kind == 'feature' and descramble(data)[:3] == bytes([0x0B, 2, 0])
+    with pytest.raises(ValueError):
+        current_dpi_cmd(0)
+    with pytest.raises(ValueError):
+        current_dpi_cmd(9)

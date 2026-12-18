@@ -5,7 +5,8 @@ import { toast } from './toast.js';
 const $ = (s) => document.querySelector(s);
 
 export const ctx = {
-  api: null, state: null, page: 'profiles',
+  api: null, state: null, page: 'home', scrollTo: null,
+  go(page, anchor = null) { this.page = page; this.scrollTo = anchor; render(); },
   active() { return this.state.profiles.find((p) => p.id === this.state.active_id) || this.state.profiles[0]; },
   async call(name, ...args) {
     const r = await this.api[name](...args);

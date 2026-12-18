@@ -95,6 +95,13 @@ def dpi_cmds(levels: list[int], active: int) -> list[Packet]:
     return [_feature(0x11, active, 8), *_outputs(encode_dpi_table(levels, active))]
 
 
+def current_dpi_cmd(level: int) -> Packet:
+    """Switch the mouse to DPI level 1..8 (vendor SetCurrentDPI, FUN_00405730; 1-based as in the QML)."""
+    if not 1 <= level <= 8:
+        raise ValueError("DPI level must be 1..8")
+    return _feature(0x0B, level)
+
+
 def colors_cmds(colors: list[tuple[int, int, int]]) -> list[Packet]:
     if len(colors) != 8 or any(not 0 <= c <= 255 for rgb in colors for c in rgb):
         raise ValueError("exactly 8 RGB colours with components 0-255")

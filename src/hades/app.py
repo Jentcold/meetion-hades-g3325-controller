@@ -223,7 +223,7 @@ class App:
 
     def _create_main(self) -> None:
         self.main = self.webview.create_window("Hades Control", self._url("main.html"), js_api=self.api,
-                                               width=1180, height=780, min_size=(980, 640),
+                                               width=1280, height=800, min_size=(1100, 680),
                                                background_color="#0f1012")
         self.main.events.closing += self._main_closing
 

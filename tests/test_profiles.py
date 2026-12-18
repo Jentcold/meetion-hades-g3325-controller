@@ -27,7 +27,7 @@ def test_import_matrix_matches_capture():
 def test_packets_order():
     p = import_vendor(VENDOR)[0]
     cmds = [descramble(d)[0] for k, d in profile_packets(p, DEFAULT_EFFECTS) if k == 'feature']
-    assert cmds == [0x01, 0x12, 0x11, 0x0D, 0x10]
+    assert cmds == [0x01, 0x12, 0x11, 0x0B, 0x0D, 0x10]
 
 
 def test_standard_effect_matches_capture():

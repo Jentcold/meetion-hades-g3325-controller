@@ -10,7 +10,7 @@ from .bindings import BUTTONS, Binding, editable, matrix_cmds
 from .effects import DEFAULT_EFFECTS, EffectTable, effect_packet
 from .macros import Macro, MacroStore, upload_packets
 from .profiles import Lighting, Profile, State, Store, _to_json, new_id, profile_packets
-from .protocol import MacroTooLong, colors_cmds, dpi_byte, dpi_cmds, encode_dpi_table, report_rate_cmd
+from .protocol import MacroTooLong, colors_cmds, current_dpi_cmd, dpi_byte, dpi_cmds, encode_dpi_table, report_rate_cmd
 from . import services
 
 
@@ -160,8 +160,21 @@ class Api:
             p = self._active()
             p.dpi_levels = (levels + p.dpi_levels[len(levels):])[:8]
             p.dpi_active = int(active)
+            p.dpi_current = max(1, min(p.dpi_current, p.dpi_active))
             self._save()
             self._submit("dpi", dpi_cmds(p.dpi_levels, p.dpi_active))
+            return _ok()
+
+    def set_current_dpi(self, level: int) -> dict:
+        """Switch the mouse to one of the profile's DPI levels (the Home slider)."""
+        with self._lock:
+            p = self._active()
+            level = int(level)
+            if not 1 <= level <= p.dpi_active:
+                return _err(f"this profile has {p.dpi_active} DPI levels")
+            p.dpi_current = level
+            self._save()
+            self._submit("dpi-current", [current_dpi_cmd(level)])
             return _ok()
 
     def set_polling(self, hz: int) -> dict:

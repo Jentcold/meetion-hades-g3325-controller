@@ -101,3 +101,29 @@ def test_settings_and_status(tmp_path):
     assert api.device_status() == {'ok': True, 'present': True, 'dry_run': False}
     api.open_main()
     assert opened == [1]
+
+
+def test_set_current_dpi(tmp_path):
+    api, dev, store = make(tmp_path)
+    assert api.set_current_dpi(3)['ok']
+    key, packets = dev.submits[-1]
+    assert key == 'dpi-current' and descramble(packets[0][1])[:2] == bytes([0x0B, 3])
+    assert store.load().profiles[0].dpi_current == 3
+    assert not api.set_current_dpi(8)['ok']          # Standard has 7 active levels
+
+
+def test_fewer_levels_clamps_current(tmp_path):
+    api, dev, store = make(tmp_path)
+    api.set_current_dpi(7)
+    api.set_dpi([800, 1600], 2)
+    assert store.load().profiles[0].dpi_current == 2
+
+
+def test_profile_packets_select_current_level(tmp_path):
+    from hades.effects import DEFAULT_EFFECTS
+    from hades.profiles import profile_packets
+    api, _, store = make(tmp_path)
+    api.set_current_dpi(4)
+    p = store.load().profiles[0]
+    cmds = [descramble(d)[:2] for k, d in profile_packets(p, DEFAULT_EFFECTS) if k == 'feature']
+    assert bytes([0x0B, 4]) in cmds

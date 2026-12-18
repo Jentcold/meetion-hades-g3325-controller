@@ -11,7 +11,7 @@ from typing import Callable
 
 from .bindings import Binding, from_wire, matrix_cmds
 from .effects import EffectTable, effect_packet
-from .protocol import Packet, colors_cmds, dpi_cmds, report_rate_cmd
+from .protocol import Packet, colors_cmds, current_dpi_cmd, dpi_cmds, report_rate_cmd
 
 DEFAULT_SNAPS = [200, 400, 800, 1000, 1200, 1600, 2000, 2400, 3200, 3600, 4000, 5000, 6400, 8000, 10000]
 _RATE_IDX = {0: 125, 1: 250, 2: 500, 3: 1000}
@@ -33,6 +33,7 @@ class Profile:
     polling_hz: int = 1000
     dpi_levels: list[int] = field(default_factory=lambda: [800, 1600, 2400, 3200, 4800, 6400, 8000, 10000])
     dpi_active: int = 4
+    dpi_current: int = 1                # level the mouse is switched to (1-based)
     lighting: Lighting = field(default_factory=Lighting)
     buttons: dict[int, Binding] = field(default_factory=dict)
     games: list[str] = field(default_factory=list)
@@ -73,6 +74,7 @@ def profile_packets(p: Profile, effects: EffectTable) -> list[Packet]:
     return [("feature", report_rate_cmd(p.polling_hz)),
             *matrix_cmds(p.buttons),
             *dpi_cmds(p.dpi_levels, p.dpi_active),
+            current_dpi_cmd(max(1, min(p.dpi_current, p.dpi_active))),
             effect_packet(effects, lt.effect, lt.speed, lt.brightness),
             *colors_cmds(colors)]
 
@@ -93,7 +95,7 @@ def _from_json(d: dict) -> State:
         lt["colors"] = [tuple(c) for c in lt.get("colors", [])] or Lighting().colors
         profiles.append(Profile(
             id=p["id"], name=p["name"], polling_hz=p.get("polling_hz", 1000), dpi_levels=p["dpi_levels"],
-            dpi_active=p["dpi_active"], lighting=Lighting(**lt),
+            dpi_active=p["dpi_active"], dpi_current=p.get("dpi_current", 1), lighting=Lighting(**lt),
             buttons={int(k): Binding(**v) for k, v in p.get("buttons", {}).items()}, games=p.get("games", [])))
     if not profiles:
         raise ValueError("no profiles")

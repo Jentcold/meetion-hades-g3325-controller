@@ -44,18 +44,17 @@ export function describe(b, macros = []) {
 }
 
 // -- Profiles ------------------------------------------------------------------
-function profiles(root, ctx) {
+function profileSettings(root, ctx) {
   const st = ctx.state;
-  root.append(...header('Profiles', 'Pick a profile to send it to the mouse. Games you add switch to their profile automatically.'));
   const list = h('div', { class: 'list' });
   for (const p of st.profiles) {
     const on = p.id === st.active_id;
     list.append(h('div', { class: 'item' + (on ? ' on' : ''), onclick: async () => { await ctx.call('select_profile', p.id); ctx.refresh(); } },
       h('span', { class: 'grow' }, p.name),
-      p.id === st.normal_id && h('span', { class: 'badge' }, 'Normal use'),
+      p.id === st.normal_id && h('span', { class: 'badge' }, 'Default'),
       p.games.length ? h('span', { class: 'hint', style: 'margin:0;color:var(--muted);font-size:12px' }, `${p.games.length} game${p.games.length > 1 ? 's' : ''}`) : null));
   }
-  root.append(h('div', { class: 'card' }, list,
+  root.append(h('div', { class: 'card' }, h('h2', {}, 'Profiles'), h('p', { class: 'hint' }, 'The default profile is used whenever no linked game is open.'), list,
     h('div', { class: 'row', style: 'margin-top:12px' },
       h('button', { class: 'btn', onclick: async () => { const r = await ctx.call('new_profile', 'New profile'); if (r.ok) { await ctx.call('select_profile', r.id); ctx.refresh(); } } }, 'New profile (copy of this one)'))));
 
@@ -75,97 +74,122 @@ function profiles(root, ctx) {
       await ctx.call('set_games', p.id, [...p.games, exe.endsWith('.exe') ? exe : exe + '.exe']); ctx.refresh();
     }
   });
-  root.append(h('div', { class: 'card' }, h('h2', {}, 'This profile'),
+  root.append(h('div', { class: 'card' }, h('h2', {}, `Profile: ${p.name}`), h('p', { class: 'hint' }, 'When a linked game is in front, this profile switches on by itself.'),
     h('div', { class: 'row' }, h('span', { style: 'width:90px' }, 'Name'), name),
-    h('div', { class: 'row' }, h('span', { style: 'width:90px' }, 'Games'), h('div', { class: 'grow' }, games)),
+    h('div', { class: 'row' }, h('span', { style: 'width:90px' }, 'Linked games'), h('div', { class: 'grow' }, games)),
     h('div', { class: 'row' }, h('span', { style: 'width:90px' }), picker, typed),
     h('div', { class: 'row', style: 'margin-top:16px' },
-      p.id !== st.normal_id && h('button', { class: 'btn', onclick: async () => { await ctx.call('set_normal', p.id); ctx.refresh(); } }, 'Use for normal use'),
+      p.id !== st.normal_id && h('button', { class: 'btn', onclick: async () => { await ctx.call('set_normal', p.id); ctx.refresh(); } }, 'Make default'),
       h('span', { class: 'grow' }),
       p.id !== st.normal_id && h('button', { class: 'btn', onclick: async () => { if (confirm(`Delete "${p.name}"?`)) { await ctx.call('delete_profile', p.id); ctx.refresh(); } } }, 'Delete'))));
 }
 
 // -- Lighting ------------------------------------------------------------------
-function lighting(root, ctx) {
-  const p = ctx.active();
-  const lt = structuredClone(p.lighting);
+// The controls are built once and used both on their own tab and (compact) in the Home box.
+function lightingControls(ctx, compact = false) {
+  const lt = structuredClone(ctx.active().lighting);
   const effects = ctx.state.effects;
-  root.append(...header('Lighting', 'The logo shows one colour per DPI level, so you can tell which level you are on.'));
   const send = () => ctx.call('set_lighting', lt);
-  const grid = h('div', { class: 'effects' });
   const speed = h('input', { type: 'range', min: 0, max: 4, step: 1, value: 4 - lt.speed });
   const bright = h('input', { type: 'range', min: 1, max: 4, step: 1, value: lt.brightness });
+  let picker;
   const sync = () => {
     const e = effects[lt.effect] || effects[0];
-    grid.querySelectorAll('.chip').forEach((c, i) => c.classList.toggle('on', i === lt.effect));
+    if (compact) picker.value = lt.effect;
+    else picker.querySelectorAll('.chip').forEach((c, i) => c.classList.toggle('on', i === lt.effect));
     speed.disabled = !e.uses_speed; bright.disabled = !e.uses_brightness;
     [speed, bright].forEach(fill);
   };
-  effects.forEach((e, i) => grid.append(h('button', { class: 'chip', onclick: () => { lt.effect = i; sync(); send(); } }, e.name)));
+  if (compact) {
+    picker = h('select', { class: 'grow' }, effects.map((e, i) => h('option', { value: i }, e.name)));
+    picker.addEventListener('change', () => { lt.effect = Number(picker.value); sync(); send(); });
+  } else {
+    picker = h('div', { class: 'effects' });
+    effects.forEach((e, i) => picker.append(h('button', { class: 'chip', onclick: () => { lt.effect = i; sync(); send(); } }, e.name)));
+  }
   speed.addEventListener('input', () => { lt.speed = 4 - Number(speed.value); fill(speed); });
   speed.addEventListener('change', send);
   bright.addEventListener('input', () => { lt.brightness = Number(bright.value); fill(bright); });
   bright.addEventListener('change', send);
-  root.append(h('div', { class: 'card' }, h('h2', {}, 'Effect'), grid,
-    h('div', { class: 'row', style: 'margin-top:16px' }, h('span', { style: 'width:90px' }, 'Speed'), speed),
-    h('div', { class: 'row' }, h('span', { style: 'width:90px' }, 'Brightness'), bright)));
+  const lw = compact ? 'width:74px' : 'width:90px';
+  const effect = [compact ? h('div', { class: 'row' }, h('span', { style: lw }, 'Effect'), picker) : picker,
+    h('div', { class: 'row', style: compact ? '' : 'margin-top:16px' }, h('span', { style: lw }, 'Speed'), speed),
+    h('div', { class: 'row' }, h('span', { style: lw }, 'Brightness'), bright)];
 
-  const sw = h('div', { class: 'swatches' });
+  const sw = h('div', { class: 'swatches' + (compact ? ' small' : '') });
   const same = h('input', { type: 'checkbox', checked: lt.same_color });
   const drawSwatches = () => {
     sw.replaceChildren();
     lt.colors.forEach((c, i) => {
-      const inp = h('input', { type: 'color', value: hex(c), disabled: lt.same_color && i > 0 });
+      const inp = h('input', { type: 'color', value: hex(c), disabled: lt.same_color && i > 0, title: `DPI level ${i + 1}` });
       inp.addEventListener('input', () => { lt.colors[i] = rgb(inp.value); if (lt.same_color) lt.colors = lt.colors.map(() => rgb(inp.value)); });
       inp.addEventListener('change', () => { drawSwatches(); send(); });
-      sw.append(h('div', { class: 'swatch' }, inp, lt.same_color && i === 0 ? 'All levels' : `Level ${i + 1}`));
+      sw.append(h('div', { class: 'swatch' }, inp, compact ? null : (lt.same_color && i === 0 ? 'All levels' : `Level ${i + 1}`)));
     });
   };
   same.addEventListener('change', () => { lt.same_color = same.checked; drawSwatches(); send(); });
   drawSwatches();
-  root.append(h('div', { class: 'card' }, h('h2', {}, 'Colours'), sw,
-    h('label', { class: 'check', style: 'margin-top:14px' }, same, 'Same colour on every DPI level')));
   sync();
+  const colours = [sw, h('label', { class: 'check', style: 'margin-top:12px' }, same, 'Same colour on every DPI level')];
+  return { effect, colours };
+}
+
+function lighting(root, ctx) {
+  root.append(...header('Lighting', 'The logo shows one colour per DPI level, so you can tell which level you are on.'));
+  const c = lightingControls(ctx);
+  root.append(h('div', { class: 'card' }, h('h2', {}, 'Effect'), ...c.effect), h('div', { class: 'card' }, h('h2', {}, 'Colours'), ...c.colours));
 }
 
 // -- DPI & polling ---------------------------------------------------------------
-function dpi(root, ctx) {
+// Home: one slider whose only stops are the profile's DPI levels; dragging switches the mouse's level.
+export function dpiSlider(ctx, onLevel) {
   const p = ctx.active();
-  const levels = [...p.dpi_levels];
-  let active = p.dpi_active;
-  const snaps = ctx.state.snap_values;
-  root.append(...header('DPI & Polling', 'Sliders stick to your favourite values (Settings → snap values). You can also type an exact number.'));
-  const send = () => ctx.call('set_dpi', levels, active);
-  const rows = h('div', {});
-  const count = h('select', {}, [1, 2, 3, 4, 5, 6, 7, 8].map((n) => h('option', { value: n, selected: n === active }, `${n} level${n > 1 ? 's' : ''}`)));
-  const draw = () => {
-    rows.replaceChildren();
-    levels.forEach((v, i) => {
-      const range = h('input', { type: 'range', min: 200, max: 10000, step: 1, value: v, disabled: i >= active });
-      const num = h('input', { type: 'number', min: 200, max: 10000, step: v < 5000 ? 100 : 200, value: v, disabled: i >= active });
-      range.addEventListener('input', () => { levels[i] = snap(Number(range.value), snaps); num.value = levels[i]; fill(range); });
-      range.addEventListener('change', () => { range.value = levels[i]; fill(range); send(); });
-      num.addEventListener('change', () => {
-        const n = Number(num.value);
-        if (!validDpi(n)) { toast('Use steps of 100 up to 5000, and 200 above that', true); num.value = levels[i] = roundDpi(n); }
-        else levels[i] = n;
-        range.value = levels[i]; fill(range); send();
-      });
-      fill(range);
-      rows.append(h('div', { class: 'row dpi-row' + (i >= active ? ' off' : '') }, h('span', { class: 'lvl' + (i < active ? ' active' : '') }, i + 1), range, num));
-    });
-  };
-  count.addEventListener('change', () => { active = Number(count.value); draw(); send(); });
-  draw();
-  root.append(h('div', { class: 'card' }, h('div', { class: 'row', style: 'margin-bottom:12px' }, h('h2', { class: 'grow', style: 'margin:0' }, 'DPI levels'), count), rows));
+  const lv = p.dpi_levels.slice(0, p.dpi_active);
+  let cur = Math.max(1, Math.min(p.dpi_current || 1, lv.length));
+  const range = h('input', { type: 'range', min: 200, max: 10000, step: 1, value: lv[cur - 1], 'aria-label': 'DPI' });
+  const label = h('span', { class: 'val' });
+  const nearest = (v) => lv.reduce((best, x, i) => (Math.abs(x - v) < Math.abs(lv[best] - v) ? i : best), 0) + 1;
+  const show = () => { range.value = lv[cur - 1]; label.textContent = `${lv[cur - 1]} DPI`; fill(range); };
+  range.addEventListener('input', () => { cur = nearest(Number(range.value)); show(); });
+  range.addEventListener('change', () => { show(); ctx.call('set_current_dpi', cur); onLevel?.(cur); });
+  show();
+  return h('div', { class: 'row' }, range, label);
+}
 
-  const poll = h('input', { type: 'range', min: 0, max: 3, step: 1, value: posFromPolling(p.polling_hz) });
-  const label = h('span', { class: 'lvl', style: 'width:80px;text-align:right' }, `${p.polling_hz} Hz`);
+export function pollingSlider(ctx) {
+  const p = ctx.active();
+  const poll = h('input', { type: 'range', min: 0, max: 3, step: 1, value: posFromPolling(p.polling_hz), 'aria-label': 'Polling rate' });
+  const label = h('span', { class: 'val' }, `${p.polling_hz} Hz`);
   poll.addEventListener('input', () => { label.textContent = pollingFromPos(poll.value) + ' Hz'; fill(poll); });
   poll.addEventListener('change', () => ctx.call('set_polling', pollingFromPos(poll.value)));
   fill(poll);
-  root.append(h('div', { class: 'card' }, h('h2', {}, 'Polling rate'),
-    h('div', { class: 'row' }, poll, label), h('div', { class: 'stops', style: 'margin-right:92px' }, POLLING.map((x) => h('span', {}, x)))));
+  return [h('div', { class: 'row' }, poll, label), h('div', { class: 'stops', style: 'margin-right:96px' }, POLLING.map((x) => h('span', {}, x)))];
+}
+
+// Settings: the DPI levels the slider and the mouse's DPI buttons step through.
+function levelEditor(ctx) {
+  const p = ctx.active();
+  const levels = [...p.dpi_levels];
+  let active = p.dpi_active;
+  const send = () => ctx.call('set_dpi', levels, active);
+  const rows = h('div', { class: 'levels' });
+  const count = h('select', {}, [1, 2, 3, 4, 5, 6, 7, 8].map((n) => h('option', { value: n, selected: n === active }, `${n} level${n > 1 ? 's' : ''}`)));
+  const draw = () => {
+    rows.replaceChildren(...levels.map((v, i) => {
+      const num = h('input', { type: 'number', min: 200, max: 10000, step: v < 5000 ? 100 : 200, value: v, disabled: i >= active, 'aria-label': `Level ${i + 1}` });
+      num.addEventListener('change', () => {
+        const n = Number(num.value);
+        if (!validDpi(n)) { toast('Use steps of 100 up to 5000, and 200 above that', true); levels[i] = roundDpi(n); num.value = levels[i]; }
+        else levels[i] = n;
+        send();
+      });
+      return h('label', { class: 'level' + (i >= active ? ' off' : '') }, h('span', {}, `Level ${i + 1}`), num);
+    }));
+  };
+  count.addEventListener('change', () => { active = Number(count.value); draw(); send(); });
+  draw();
+  return h('div', { class: 'card', id: 'dpi-levels' }, h('div', { class: 'row', style: 'margin-bottom:12px' }, h('h2', { class: 'grow', style: 'margin:0' }, 'DPI levels'), count),
+    h('p', { class: 'hint' }, 'The DPI slider on Home and the DPI buttons on the mouse step through these.'), rows);
 }
 
 // -- Buttons ---------------------------------------------------------------------
@@ -328,12 +352,18 @@ function macros(root, ctx) {
         } }, 'Save to mouse')));
     drawSteps();
   };
-  load();
+  const want = ctx.openMacro; ctx.openMacro = null;
+  if (want === 'new') edit({ name: 'New macro', steps: [], repeat: 1 });
+  else if (want) ctx.api.macros().then((r) => { const m = (r.macros || []).find((x) => x.slot === want); if (m) edit(structuredClone(m)); });
+  else load();
 }
 
 // -- Settings --------------------------------------------------------------------
 function settings(root, ctx) {
-  root.append(...header('Settings', ''));
+  root.append(...header('Settings', 'Profiles, linked games, DPI levels and app options.'));
+  profileSettings(root, ctx);
+  root.append(levelEditor(ctx));
+  if (ctx.scrollTo) { const t = root.querySelector(ctx.scrollTo); ctx.scrollTo = null; t?.scrollIntoView(); }
   const s = ctx.state.settings || {};
   const auto = h('input', { type: 'checkbox', checked: !!s.autostart });
   auto.addEventListener('change', () => ctx.call('set_setting', 'autostart', auto.checked));
@@ -342,23 +372,6 @@ function settings(root, ctx) {
   root.append(h('div', { class: 'card' },
     h('label', { class: 'check' }, auto, 'Start with Windows (in the tray, no window)'),
     h('label', { class: 'check', style: 'margin-top:10px' }, pause, 'Pause automatic game profiles')));
-
-  const snaps = [...ctx.state.snap_values];
-  const chips = h('div', { class: 'chips' });
-  const save = async () => { const r = await ctx.call('set_snap_values', snaps); if (r.ok) { await ctx.refresh(false); draw(); } };
-  const draw = () => chips.replaceChildren(...ctx.state.snap_values.map((v) => h('span', { class: 'chip' }, v,
-    h('span', { class: 'x', onclick: () => { snaps.splice(snaps.indexOf(v), 1); save(); } }, '×'))));
-  const add = h('input', { type: 'number', min: 200, max: 10000, step: 100, placeholder: 'e.g. 1800' });
-  add.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter') return;
-    const v = Number(add.value);
-    if (!validDpi(v)) { toast('Use steps of 100 up to 5000, and 200 above that', true); return; }
-    snaps.push(v); add.value = ''; save();
-  });
-  draw();
-  root.append(h('div', { class: 'card' }, h('h2', {}, 'DPI snap values'),
-    h('p', { class: 'hint' }, 'DPI sliders stick to these values when you drag near them.'), chips,
-    h('div', { class: 'row', style: 'margin-top:12px' }, add, h('span', { style: 'color:var(--muted)' }, 'press Enter to add'))));
 
   // Hidden developer switch: Ctrl+Shift+D on this page shows it.
   const dry = h('input', { type: 'checkbox', checked: !!s.dry_run });
@@ -371,4 +384,64 @@ function settings(root, ctx) {
   new MutationObserver((_, o) => { if (!root.contains(dev)) { document.removeEventListener('keydown', onKey); o.disconnect(); } }).observe(root, { childList: true });
 }
 
-export const PAGES = { profiles, lighting, dpi, buttons, macros, settings };
+// -- Home ------------------------------------------------------------------------
+// One screen with everything: double-click a box's title to open its own tab.
+function box(ctx, title, page, ...kids) {
+  return h('section', { class: 'card box' },
+    h('h2', { class: 'box-title', title: 'Double-click to open the full page', ondblclick: () => ctx.go(...page.split('#').map((x, i) => (i ? '#' + x : x))) }, title), ...kids);
+}
+
+function profilePicker(ctx) {
+  const st = ctx.state;
+  return h('div', { class: 'picker', role: 'tablist', 'aria-label': 'Profile' }, st.profiles.map((p) =>
+    h('button', { class: 'chip' + (p.id === st.active_id ? ' on' : ''), role: 'tab', 'aria-selected': String(p.id === st.active_id),
+      onclick: async () => { await ctx.call('select_profile', p.id); ctx.refresh(); } },
+      p.name, p.id === st.normal_id ? h('span', { class: 'dot-badge', title: 'Default profile' }) : null)));
+}
+
+function home(root, ctx) {
+  const names = ctx.state.buttons;
+  let sel = null, mouse = null;
+
+  // Buttons box: every button and what it does; pick one to change it here.
+  const list = h('div', { class: 'list tight' });
+  const editor = h('div', { class: 'inline-editor' });
+  const drawButtons = () => {
+    list.replaceChildren(...Object.entries(names).map(([i, nm]) => h('div', {
+      class: 'item' + (Number(i) === sel ? ' on' : ''), onclick: () => pick(i) },
+      h('span', { class: 'grow' }, BUTTON_LABELS[nm]),
+      h('span', { class: 'muted' }, Number(i) === 0 ? 'fixed' : describe(ctx.active().buttons[i], ctx.macros)))));
+    editor.replaceChildren();
+    if (sel === 0) editor.append(h('p', { class: 'hint' }, 'Left click can\'t be changed.'));
+    else if (sel !== null) editor.append(bindingEditor(ctx, sel, () => drawButtons()));
+    mouse?.select?.(sel ?? -1);
+  };
+  const pick = (i) => { sel = Number(i) === sel ? null : Number(i); drawButtons(); };
+
+  // Macros box: the list; opening one goes to the Macros tab.
+  const mlist = h('div', { class: 'list tight' });
+  const drawMacros = () => mlist.replaceChildren(...(ctx.macros.length ? ctx.macros.map((m) => h('div', { class: 'item', onclick: () => { ctx.openMacro = m.slot; ctx.go('macros'); } },
+    h('span', { class: 'grow' }, m.name), h('span', { class: 'muted' }, `slot ${m.slot}`))) : [h('span', { class: 'muted' }, 'No macros yet.')]),
+    h('button', { class: 'btn small', style: 'margin-top:8px', onclick: () => { ctx.openMacro = 'new'; ctx.go('macros'); } }, 'New macro'));
+
+  const light = lightingControls(ctx, true);
+  const view = h('div', { id: 'mouse3d', class: 'home-mouse' });
+
+  root.append(h('div', { class: 'home' },
+    h('div', { class: 'col left' },
+      box(ctx, 'Buttons', 'buttons', list, editor),
+      box(ctx, 'Macros', 'macros', mlist)),
+    h('div', { class: 'col mid' }, profilePicker(ctx), view),
+    h('div', { class: 'col right' },
+      box(ctx, 'DPI & polling', 'settings#dpi-levels', h('div', { class: 'sub' }, 'DPI'), dpiSlider(ctx), h('div', { class: 'sub' }, 'Polling rate'), ...pollingSlider(ctx)),
+      box(ctx, 'Lighting', 'lighting', ...light.effect, ...light.colours))));
+
+  ctx.macros = ctx.macros || [];
+  drawButtons(); drawMacros();
+  ctx.api.macros().then((r) => { ctx.macros = r.macros || []; drawButtons(); drawMacros(); });
+  import('./mouse3d.js')
+    .then((m) => { mouse = m.mountMouse(view, { names, labels: BUTTON_LABELS, describe: (i) => describe(ctx.active().buttons[i], ctx.macros), onPick: pick, logoColor: ctx.active().lighting.colors[0] }); })
+    .catch(() => view.replaceChildren(h('p', { class: 'hint', style: 'padding:20px' }, '3D view unavailable — use the Buttons box.')));
+}
+
+export const PAGES = { home, buttons, lighting, macros, settings };

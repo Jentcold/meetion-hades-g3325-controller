@@ -12,46 +12,37 @@
   <div class="chips" id="profiles"></div>
 </div>
 <div>
-  <div class="row"><h2 class="grow" style="margin:0">DPI</h2><div class="chips" id="levels"></div></div>
-  <div class="row" style="margin-top:6px"><input type="range" id="dpi" min="200" max="10000" step="1"><span class="val" id="dpi-val"></span></div>
+  <h2>DPI</h2>
+  <div id="dpi"></div>
 </div>
 <div>
   <h2>Polling rate</h2>
-  <div class="row"><input type="range" id="poll" min="0" max="3" step="1"><span class="val" id="poll-val"></span></div>
-  <div class="stops" style="margin-right:84px"><span>125</span><span>250</span><span>500</span><span>1000</span></div>
+  <div id="poll"></div>
 </div>
 <div style="flex:1"></div>
 <p class="hint" id="setup" style="display:none;margin:0">Open Hades Control once to confirm before it changes your mouse.</p>
 <button class="btn primary" id="open">Open Hades Control</button>
 <script type="module">
-import { snap, pollingFromPos, posFromPolling } from './js/sliders.js';
-import { h, fill } from './js/pages.js';
+import { h, dpiSlider, pollingSlider } from './js/pages.js';
 const $ = (s) => document.querySelector(s);
-let api, st, level = 0;
-const active = () => st.profiles.find((p) => p.id === st.active_id) || st.profiles[0];
+let api, st;
+const ctx = {
+  get state() { return st; },
+  active() { return st.profiles.find((p) => p.id === st.active_id) || st.profiles[0]; },
+  call: async (name, ...args) => { const r = await api[name](...args); await refresh(); return r; },
+};
 
 function draw() {
-  const p = active();
-  level = Math.min(level, p.dpi_active - 1);
-  $('#profiles').replaceChildren(...st.profiles.map((q) => h('span', { class: 'chip' + (q.id === st.active_id ? ' on' : ''),
+  $('#profiles').replaceChildren(...st.profiles.map((q) => h('button', { class: 'chip' + (q.id === st.active_id ? ' on' : ''),
     onclick: async () => { await api.select_profile(q.id); await refresh(); } }, q.name)));
-  $('#levels').replaceChildren(...p.dpi_levels.slice(0, p.dpi_active).map((_, i) => h('span', { class: 'chip' + (i === level ? ' on' : ''),
-    onclick: () => { level = i; draw(); } }, i + 1)));
-  const d = $('#dpi'); d.value = p.dpi_levels[level]; $('#dpi-val').textContent = p.dpi_levels[level] + ' DPI'; fill(d);
-  const q = $('#poll'); q.value = posFromPolling(p.polling_hz); $('#poll-val').textContent = p.polling_hz + ' Hz'; fill(q);
-}
-async function refresh() {
-  st = await api.get_state(); draw();
+  $('#dpi').replaceChildren(dpiSlider(ctx));
+  $('#poll').replaceChildren(...pollingSlider(ctx));
   $('#setup').style.display = st.settings?.first_write_ok ? 'none' : '';
 }
+async function refresh() { st = await api.get_state(); draw(); }
 
 async function start(a) {
   api = a;
-  const d = $('#dpi'), q = $('#poll');
-  d.addEventListener('input', () => { const v = snap(Number(d.value), st.snap_values); active().dpi_levels[level] = v; $('#dpi-val').textContent = v + ' DPI'; fill(d); });
-  d.addEventListener('change', async () => { const p = active(); await api.set_dpi(p.dpi_levels, p.dpi_active); refresh(); });
-  q.addEventListener('input', () => { $('#poll-val').textContent = pollingFromPos(q.value) + ' Hz'; fill(q); });
-  q.addEventListener('change', async () => { await api.set_polling(pollingFromPos(q.value)); refresh(); });
   $('#open').addEventListener('click', () => api.open_main());
   window.addEventListener('blur', () => api.hide_flyout());
   window.hadesRefresh = refresh;
