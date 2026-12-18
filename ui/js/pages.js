@@ -1,6 +1,6 @@
 // The six pages of the main window. Each page is a function (root element, ctx) that builds its DOM.
 import { snap, validDpi, roundDpi, pollingFromPos, posFromPolling, POLLING, hidUsage, keyName } from './sliders.js';
-import { toast } from './app.js';
+import { toast } from './toast.js';
 
 // -- tiny DOM helper -----------------------------------------------------------
 export function h(tag, attrs = {}, ...kids) {
@@ -243,11 +243,11 @@ function buttons(root, ctx) {
     mouse?.select?.(sel);
   };
   let mouse = null;
-  const choose = (i) => { if (Number(i) === 0) return; sel = Number(i); drawPanel(); };
+  const choose = (i) => { sel = Number(i); drawPanel(); };
   root.append(h('div', { class: 'mouse-wrap' }, view, panel));
   ctx.api.macros().then((r) => { ctx.macros = r.macros || []; drawPanel(); });
   import('./mouse3d.js')
-    .then((m) => { mouse = m.mountMouse(view, { names, labels: BUTTON_LABELS, describe: (i) => describe(ctx.active().buttons[i], ctx.macros), onPick: choose }); mouse.select(sel); })
+    .then((m) => { mouse = m.mountMouse(view, { names, labels: BUTTON_LABELS, describe: (i) => describe(ctx.active().buttons[i], ctx.macros), onPick: choose, logoColor: ctx.active().lighting.colors[0] }); mouse.select(sel); })
     .catch(() => {
       const list = h('div', { class: 'list', style: 'padding:16px' });
       Object.entries(names).forEach(([i, nm]) => list.append(h('div', { class: 'item', onclick: () => choose(i) }, h('span', { class: 'grow' }, BUTTON_LABELS[nm]),

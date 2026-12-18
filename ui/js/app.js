@@ -1,5 +1,6 @@
 // Main window shell: waits for the Python bridge, keeps the state, routes between pages.
 import { PAGES } from './pages.js';
+import { toast } from './toast.js';
 
 const $ = (s) => document.querySelector(s);
 
@@ -17,14 +18,6 @@ export const ctx = {
   },
 };
 
-let toastTimer;
-export function toast(msg, err = false) {
-  const t = $('#toast');
-  t.textContent = msg;
-  t.className = 'toast show' + (err ? ' err' : '');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.className = 'toast'), 2600);
-}
 
 function render() {
   document.querySelectorAll('nav button[data-page]').forEach((b) => b.classList.toggle('on', b.dataset.page === ctx.page));
