@@ -12,8 +12,9 @@ DPI = {"up": 1, "down": 2, "cycle": 3}
 BUTTONS: dict[int, str] = {0: "left", 1: "right", 2: "wheel_click", 3: "side_back", 4: "side_forward",
                            5: "side_third", 6: "dpi_up", 7: "dpi_down"}
 
-# Encodings not yet seen on the wire for this mouse; replaced once confirmed by a capture.
-PROVISIONAL = {"key", "combo", "media"}
+# Encodings not yet confirmed on this mouse. A plain key (00 00 KK 00) was confirmed by the owner
+# on 2026-12-18 (side button typed 'c'); shortcuts (modifier byte) and media keys are still unchecked.
+PROVISIONAL = {"combo", "media"}
 
 _FIXED = {0: bytes([0x01, 0, 0xF0, 0]), 14: bytes([0x04, 0, 1, 0]), 15: bytes([0x04, 0, 2, 0])}
 
