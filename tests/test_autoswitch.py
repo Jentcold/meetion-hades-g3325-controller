@@ -56,3 +56,20 @@ def test_paused():
     st = SwitchState(current_id='normal', paused=True)
     _, a = run([('valorant.exe', 0)], st)
     assert a == [None]
+
+
+def test_rules_can_match_a_browser_tab_by_title():
+    from hades.autoswitch import match_rule
+    rules = {'brave.exe|old school runescape': 'mmo', 'leagueclientux.exe': 'lol'}
+    assert match_rule(rules, 'brave.exe', 'Old School RuneScape - Play Now - Brave') == 'brave.exe|old school runescape'
+    assert match_rule(rules, 'brave.exe', 'YouTube - Brave') is None              # other tabs don't switch
+    assert match_rule(rules, 'leagueclientux.exe', 'League of Legends') == 'leagueclientux.exe'
+    assert match_rule({'brave.exe': 'mmo'}, 'BRAVE.EXE', 'anything') == 'brave.exe'   # whole browser still works
+
+
+def test_watcher_switches_only_on_the_matching_tab():
+    from hades.autoswitch import Watcher
+    seen, fg = [], ['brave.exe', 'YouTube - Brave']
+    w = Watcher(lambda: ({'brave.exe|runescape': 'mmo'}, 'normal'), seen.append, 'normal', probe=lambda: tuple(fg))
+    w.tick(0); assert seen == []
+    fg[1] = 'RuneScape - Brave'; w.tick(1); assert seen == ['mmo']

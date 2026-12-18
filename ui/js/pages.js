@@ -1,6 +1,7 @@
 // The six pages of the main window. Each page is a function (root element, ctx) that builds its DOM.
 import { snap, validDpi, roundDpi, pollingFromPos, posFromPolling, POLLING, hidUsage, keyName } from './sliders.js';
 import { toast } from './toast.js';
+import { openColourPicker } from './colorpick.js';
 
 // -- tiny DOM helper -----------------------------------------------------------
 export function h(tag, attrs = {}, ...kids) {
@@ -56,6 +57,16 @@ export function describe(b, macros = []) {
   }
 }
 
+const BROWSER_NAMES = { 'brave.exe': 'Brave', 'chrome.exe': 'Chrome', 'msedge.exe': 'Edge', 'firefox.exe': 'Firefox', 'opera.exe': 'Opera', 'opera_gx.exe': 'Opera GX', 'vivaldi.exe': 'Vivaldi' };
+const browserName = (exe) => BROWSER_NAMES[exe] || exe;
+// "Old School RuneScape - Play - Brave" -> "Old School RuneScape - Play" (the browser's own name is dropped)
+const cleanTitle = (t) => t.replace(/\s+[-\u2013\u2014]\s+(Brave|Google Chrome|Microsoft\u200b? Edge|Mozilla Firefox|Opera|Vivaldi)(\s+[-\u2013\u2014].*)?$/i, '').trim();
+export function gameLabel(g) {
+  if (!g.includes('|')) return g;
+  const [exe, words] = g.split('|');
+  return `${browserName(exe)}: ${words}`;
+}
+
 // The game picker: open programs (games first), a search box, and typing a file name as a fallback.
 function openGamePicker(ctx, onPick) {
   const search = h('input', { type: 'text', placeholder: 'Search, or type a file name like valorant.exe', class: 'grow', 'aria-label': 'Search programs' });
@@ -64,17 +75,29 @@ function openGamePicker(ctx, onPick) {
   const close = () => { back.remove(); document.removeEventListener('keydown', esc); };
   const esc = (e) => { if (e.key === 'Escape') close(); };
   const pick = (exe) => { close(); onPick(exe); };
-  const row = (p) => h('button', { class: 'item pick', onclick: () => pick(p.exe) },
-    h('span', { class: 'grow' }, p.title), h('span', { class: 'muted' }, p.exe));
+  const row = (p) => h('button', { class: 'item pick', onclick: () => (p.kind === 'browser' ? askWords(p) : pick(p.exe)) },
+    h('span', { class: 'grow' }, p.title), h('span', { class: 'muted' }, p.kind === 'browser' ? 'only this site' : p.exe));
+  // A browser tab or installed web app: switch only when the window title contains these words.
+  const askWords = (p) => {
+    const words = h('input', { type: 'text', class: 'grow', value: cleanTitle(p.title), 'aria-label': 'Words in the tab title' });
+    const add = () => { const w = words.value.trim().toLowerCase(); if (w) pick(`${p.exe}|${w}`); };
+    words.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
+    list.replaceChildren(h('p', { class: 'hint', style: 'margin:0 0 10px' }, `Switch to this profile only when the ${browserName(p.exe)} window's title contains these words. Keep a word or two that's always in the site's title, like its name.`),
+      h('div', { class: 'row' }, words, h('button', { class: 'btn primary', onclick: add }, 'Add')),
+      h('button', { class: 'btn', style: 'margin-top:10px', onclick: draw }, 'Back'));
+    words.focus(); words.select();
+  };
   const draw = () => {
     const q = search.value.trim().toLowerCase();
     const hit = (p) => !q || p.title.toLowerCase().includes(q) || p.exe.includes(q);
     list.replaceChildren();
     if (!progs) { list.append(h('p', { class: 'muted' }, 'Looking for open programs…')); return; }
-    const games = progs.filter((p) => p.kind === 'game' && hit(p)), apps = progs.filter((p) => p.kind !== 'game' && hit(p));
+    const games = progs.filter((p) => p.kind === 'game' && hit(p)), apps = progs.filter((p) => p.kind === 'app' && hit(p));
+    const tabs = progs.filter((p) => p.kind === 'browser' && hit(p));
     if (games.length) list.append(h('div', { class: 'sub' }, 'Games'), ...games.map(row));
+    if (tabs.length) list.append(h('div', { class: 'sub', style: 'margin-top:12px' }, 'Browser games and web apps'), ...tabs.map(row));
     if (apps.length) list.append(h('div', { class: 'sub', style: 'margin-top:12px' }, 'Other open apps'), ...apps.map(row));
-    if (!games.length && !apps.length) list.append(h('p', { class: 'muted' }, q ? 'Nothing open matches.' : 'No open programs found. Start the game, then try again.'));
+    if (!games.length && !apps.length && !tabs.length) list.append(h('p', { class: 'muted' }, q ? 'Nothing open matches.' : 'No open programs found. Start the game, then try again.'));
     if (q && /^[\w .()-]+$/.test(q)) list.append(h('button', { class: 'item pick', style: 'margin-top:12px', onclick: () => pick(q) },
       h('span', { class: 'grow' }, `Add "${q.endsWith('.exe') ? q : q + '.exe'}" by name`), h('span', { class: 'muted' }, 'for a game that isn\'t open')));
   };
@@ -110,10 +133,10 @@ function profileSettings(root, ctx) {
   const p = ctx.active();
   const name = h('input', { type: 'text', value: p.name, maxlength: 40, class: 'grow' });
   name.addEventListener('change', async () => { await ctx.call('save_profile', { id: p.id, name: name.value }); ctx.refresh(); });
-  const games = h('div', { class: 'chips' }, p.games.length ? p.games.map((g) => h('span', { class: 'chip' }, g,
+  const games = h('div', { class: 'chips' }, p.games.length ? p.games.map((g) => h('span', { class: 'chip' }, gameLabel(g),
     h('span', { class: 'x', onclick: async () => { await ctx.call('set_games', p.id, p.games.filter((x) => x !== g)); ctx.refresh(); } }, '×')))
     : h('span', { style: 'color:var(--muted)' }, 'No games yet.'));
-  const addGame = async (exe) => { exe = exe.trim().toLowerCase(); if (!exe) return; if (!exe.endsWith('.exe')) exe += '.exe';
+  const addGame = async (exe) => { exe = exe.trim().toLowerCase(); if (!exe) return; if (!exe.includes('|') && !exe.endsWith('.exe')) exe += '.exe';
     if (!p.games.includes(exe)) await ctx.call('set_games', p.id, [...p.games, exe]); ctx.refresh(); };
   const picker = h('button', { class: 'btn', onclick: () => openGamePicker(ctx, addGame) }, '+ Add a game');
   root.append(h('div', { class: 'card' }, h('h2', {}, `Profile: ${p.name}`), h('p', { class: 'hint' }, 'When a linked game is in front, this profile switches on by itself.'),
@@ -180,9 +203,16 @@ function lightingControls(ctx, compact = false) {
   const drawSwatches = () => {
     sw.replaceChildren();
     slots.forEach((slot, n) => {
-      const inp = h('input', { type: 'color', value: hex(lt.colors[slot]), disabled: lt.same_color && n > 0, title: `Colour ${n + 1}` });
-      inp.addEventListener('input', () => { lt.colors[slot] = rgb(inp.value); if (lt.same_color) lt.colors = lt.colors.map(() => rgb(inp.value)); });
-      inp.addEventListener('change', () => { drawSwatches(); send(); });
+      const inp = h('button', { class: 'colour-btn', disabled: lt.same_color && n > 0, 'aria-label': `Colour ${n + 1}: ${hex(lt.colors[slot])}`, title: hex(lt.colors[slot]) });
+      inp.style.background = hex(lt.colors[slot]);
+      const put = (c) => { lt.colors[slot] = c; if (lt.same_color) lt.colors = lt.colors.map(() => [...c]); };
+      inp.addEventListener('click', () => {
+        const before = structuredClone(lt.colors);
+        openColourPicker(inp, lt.colors[slot], {
+          onInput: (c) => { inp.style.background = hex(c); if (lt.same_color) sw.querySelectorAll('.colour-btn').forEach((b) => { b.style.background = hex(c); }); },
+          onDone: (c) => { lt.colors = before; put(c); drawSwatches(); send(); },
+        });
+      });
       sw.append(h('div', { class: 'swatch' }, inp, compact ? null : (lt.same_color && n === 0 ? 'All' : `${n + 1}`)));
     });
   };

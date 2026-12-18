@@ -377,7 +377,8 @@ class App:
         self._flyout_shown_at = time.monotonic()
         if self._want == "main":
             self._create_main()
-        webview.start(gui="edgechromium", private_mode=True, http_server=True)
+        webview.start(gui="edgechromium", private_mode=False, storage_path=str(self.dir / "webview"),
+                      http_server=True)          # keeps small UI memory such as recent colours
         os._exit(0)
 
 

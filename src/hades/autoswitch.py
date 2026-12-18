@@ -54,6 +54,38 @@ def decide(st: SwitchState, fg_exe: str | None, now: float, rules: dict[str, str
     return st, None
 
 
+def match_rule(rules: dict[str, str], exe: str | None, title: str = "") -> str | None:
+    """Which rule the foreground window matches. A rule is "game.exe", or "browser.exe|words" to match
+    only windows of that program whose title contains the words (a browser tab or an installed web app).
+    Title rules win over a plain rule for the same program."""
+    if not exe:
+        return None
+    exe, title = exe.lower(), (title or "").lower()
+    for key in rules:
+        k = key.lower()
+        if "|" in k:
+            k_exe, words = k.split("|", 1)
+            if k_exe == exe and words.strip() and words.strip() in title:
+                return key.lower()
+    return exe if exe in {k.lower() for k in rules} else None
+
+
+def foreground_window() -> tuple[str | None, str]:
+    """(exe name, window title) of the foreground window."""
+    exe = foreground_exe()
+    try:
+        u32 = ctypes.WinDLL("user32")
+        u32.GetForegroundWindow.restype = W.HWND
+        hwnd = u32.GetForegroundWindow()
+        n = u32.GetWindowTextLengthW(hwnd) if hwnd else 0
+        buf = ctypes.create_unicode_buffer(n + 1)
+        if n:
+            u32.GetWindowTextW(hwnd, buf, n + 1)
+        return exe, buf.value
+    except OSError:
+        return exe, ""
+
+
 def foreground_exe() -> str | None:
     """Lower-case exe file name of the foreground window's process, or None if it can't be read."""
     try:
@@ -84,7 +116,7 @@ class Watcher:
     """Polls the foreground process and calls on_switch(profile_id) when decide() says so."""
 
     def __init__(self, get_rules: Callable[[], tuple[dict[str, str], str]], on_switch: Callable[[str], None],
-                 initial: str, interval: float = 0.5, probe: Callable[[], str | None] = foreground_exe):
+                 initial: str, interval: float = 0.5, probe: Callable[[], object] = foreground_window):
         self.state = SwitchState(current_id=initial)
         self._get_rules, self._on_switch, self._interval, self._probe = get_rules, on_switch, interval, probe
         self._lock = threading.Lock()
@@ -100,8 +132,11 @@ class Watcher:
 
     def tick(self, now: float | None = None) -> None:
         rules, normal = self._get_rules()
+        got = self._probe()
+        exe, title = got if isinstance(got, tuple) else (got, "")
+        key = match_rule(rules, exe, title)
         with self._lock:
-            self.state, apply = decide(self.state, self._probe(), time.monotonic() if now is None else now,
+            self.state, apply = decide(self.state, key, time.monotonic() if now is None else now,
                                        rules, normal)
         if apply:
             self._on_switch(apply)

@@ -16,14 +16,18 @@ export function holdSeconds(effect, speed, measured) {
 // lighting: the active profile's saved lighting; effects: the effect table from the app state
 export function setGlow(lighting, effects, slots = [0, 1, 2, 3, 4, 5, 6, 7], timing = {}) {
   const e = effects?.[lighting?.effect];
+  const sig = JSON.stringify(lighting);
+  const restart = glow.sig !== undefined && glow.sig !== sig;     // saved new lighting: the mouse starts over
+  glow.sig = sig;
   const hold = Math.max(0.08, holdSeconds(e, lighting?.speed ?? 2, timing?.[String(lighting?.effect)]));
   glow.hold = hold; glow.hue = 360 / (hold * 8);
   if (!e || /^off$/i.test(e.name)) { glow.mode = 'off'; return; }
-  if (!e.uses_colors) { glow.mode = 'rainbow'; return; }   // effects with the mouse's built-in colours
+  if (!e.uses_colors) { glow.mode = 'rainbow'; if (restart) glow.t0 = performance.now() / 1000; return; }   // effects with the mouse's built-in colours
   const cols = lighting.same_color ? [lighting.colors[0]] : slots.map((i) => lighting.colors[i]);
   // keep the mouse's order (repeats included) so the background steps through the same sequence
   glow.mode = 'colors'; glow.list = cols.length ? cols : [[232, 70, 44]]; glow.idx %= glow.list.length;
   if (glow.list.every((c) => c.join() === glow.list[0].join())) glow.list = [glow.list[0]];
+  if (restart) { glow.idx = 0; glow.held = 0; glow.cur = [...glow.list[0]]; }
 }
 
 function hsl(h) {                                   // hue 0..360 -> rgb at full saturation
@@ -34,7 +38,7 @@ function hsl(h) {                                   // hue 0..360 -> rgb at full
 function stepGlow(dt, t) {
   let target;
   if (glow.mode === 'off') target = OFF;
-  else if (glow.mode === 'rainbow') target = hsl((t * glow.hue) % 360);
+  else if (glow.mode === 'rainbow') target = hsl(((t - (glow.t0 || 0)) * glow.hue) % 360);
   else {
     glow.held += dt;
     if (glow.held > glow.hold && glow.list.length > 1) { glow.held = 0; glow.idx = (glow.idx + 1) % glow.list.length; }

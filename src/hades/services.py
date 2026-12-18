@@ -121,6 +121,9 @@ def classify_program(path: str) -> str:
     return "game" if any(x in p for x in _GAME_DIRS) else "app"
 
 
+BROWSERS = {"brave.exe", "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe"}
+
+
 def windowed_programs() -> list[dict]:
     """Programs with a visible window right now (no background services), one entry per exe."""
     u32, k32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
@@ -156,7 +159,11 @@ def windowed_programs() -> list[dict]:
         path = exe_path(pid.value)
         if path:
             exe = path.rsplit("\\", 1)[-1].lower()
-            found.setdefault(exe, {"exe": exe, "title": title.value, "kind": classify_program(path), "path": path})
+            kind = classify_program(path)
+            if exe in BROWSERS:                               # every browser window (tab / web app) on its own
+                found.setdefault(f"{exe}|{title.value}", {"exe": exe, "title": title.value, "kind": "browser", "path": path})
+            else:
+                found.setdefault(exe, {"exe": exe, "title": title.value, "kind": kind, "path": path})
         return True
 
     u32.EnumWindows(each, 0)
