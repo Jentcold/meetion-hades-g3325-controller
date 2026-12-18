@@ -1,8 +1,9 @@
-// Main window shell: waits for the Python bridge, keeps the state, routes between pages.
-import { PAGES } from './pages.js';
+// Main window shell: waits for the Python bridge, keeps the state, draws the top bar and routes between pages.
+import { PAGES, h } from './pages.js';
 import { toast } from './toast.js';
 
 const $ = (s) => document.querySelector(s);
+const PAGE_NAMES = { home: '', buttons: 'Buttons', macros: 'Macros', lighting: 'Lighting', settings: 'Settings' };
 
 export const ctx = {
   api: null, state: null, page: 'home', scrollTo: null,
@@ -15,16 +16,38 @@ export const ctx = {
   },
   async refresh(rerender = true) {
     this.state = await this.api.get_state();
+    drawPill();
     if (rerender) render();
   },
 };
 
-
 function render() {
-  document.querySelectorAll('nav button[data-page]').forEach((b) => b.classList.toggle('on', b.dataset.page === ctx.page));
+  document.querySelectorAll('#menu button[data-page]').forEach((b) => b.classList.toggle('on', b.dataset.page === ctx.page));
+  $('#page-name').textContent = PAGE_NAMES[ctx.page] ? '/ ' + PAGE_NAMES[ctx.page] : '';
+  document.body.dataset.page = ctx.page;
   const el = $('#page');
   el.replaceChildren();
   PAGES[ctx.page](el, ctx);
+}
+
+// -- top bar: hamburger menu ---------------------------------------------------
+function setMenu(open) {
+  $('#menu').hidden = !open;
+  $('#menu-btn').setAttribute('aria-expanded', String(open));
+}
+
+// -- top bar: profile pill (shows about 5 profiles, scrolls the rest) ---------------
+function drawPill() {
+  const st = ctx.state;
+  $('#pill-name').textContent = ctx.active().name;
+  $('#pill-list').replaceChildren(...st.profiles.map((p) => h('button', {
+    role: 'option', 'aria-selected': String(p.id === st.active_id), class: p.id === st.active_id ? 'on' : '',
+    onclick: async () => { setPill(false); await ctx.call('select_profile', p.id); ctx.refresh(); } },
+    h('span', { class: 'grow' }, p.name), p.id === st.normal_id ? h('span', { class: 'badge' }, 'Default') : null)));
+}
+function setPill(open) {
+  $('#pill-list').hidden = !open;
+  $('#pill-btn').setAttribute('aria-expanded', String(open));
 }
 
 async function pollStatus() {
@@ -32,16 +55,28 @@ async function pollStatus() {
     const v = await ctx.api.vendor_status();
     $('#vendor-banner').classList.toggle('show', !!v.running);
     const d = await ctx.api.device_status();
-    $('#dev-dot').className = 'dot ' + (d.present ? 'ok' : 'warn');
-    $('#dev-text').textContent = d.present ? (d.dry_run ? 'Mouse connected (test mode)' : 'Mouse connected') : 'Mouse not found';
+    const dot = $('#dev-dot');
+    dot.className = 'pill-dot ' + (d.present ? 'ok' : 'warn');
+    dot.title = d.present ? (d.dry_run ? 'Mouse connected (test mode)' : 'Mouse connected') : 'Mouse not found';
   } catch { /* window closing */ }
 }
 
 async function start(api) {
   ctx.api = api;
   await ctx.refresh(false);
-  document.querySelectorAll('nav button[data-page]').forEach((b) =>
-    b.addEventListener('click', () => { ctx.page = b.dataset.page; render(); }));
+  $('#menu-btn').addEventListener('click', (e) => { e.stopPropagation(); setPill(false); setMenu($('#menu').hidden); });
+  document.querySelectorAll('#menu button[data-page]').forEach((b) =>
+    b.addEventListener('click', () => { setMenu(false); ctx.go(b.dataset.page); }));
+  $('#pill-btn').addEventListener('click', (e) => { e.stopPropagation(); setMenu(false); setPill($('#pill-list').hidden); });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#menu')) setMenu(false);
+    if (!e.target.closest('#profile-pill')) setPill(false);
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { setMenu(false); setPill(false); } });
+  $('#win-min').addEventListener('click', () => api.win_minimize());
+  $('#win-max').addEventListener('click', () => api.win_toggle_maximize());
+  $('#win-close').addEventListener('click', () => api.win_close());
+  $('.topbar').addEventListener('dblclick', (e) => { if (!e.target.closest('button')) api.win_toggle_maximize(); });
   $('#close-vendor').addEventListener('click', async () => { await ctx.call('close_vendor'); pollStatus(); });
   const setup = () => $('#setup-banner').classList.toggle('show', !ctx.state.settings?.first_write_ok);
   $('#setup-ok').addEventListener('click', async () => { await ctx.call('set_setting', 'first_write_ok', true); await ctx.refresh(false); setup(); });

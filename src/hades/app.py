@@ -125,6 +125,19 @@ class AppApi(Api):
         self._app.hide_flyout()
         return {"ok": True}
 
+    # the main window has no Windows title bar; the page draws its own buttons
+    def win_minimize(self) -> dict:
+        self._app.win_minimize()
+        return {"ok": True}
+
+    def win_toggle_maximize(self) -> dict:
+        self._app.win_toggle_maximize()
+        return {"ok": True}
+
+    def win_close(self) -> dict:
+        self._app.win_close()
+        return {"ok": True}
+
 
 class App:
     def __init__(self, args: argparse.Namespace):
@@ -171,6 +184,7 @@ class App:
         self.main = None
         self.flyout = None
         self._flyout_shown = False
+        self._maximized = False
         self.icon = None
         self.quitting = False
         self.open_at_start = args.open
@@ -223,8 +237,8 @@ class App:
 
     def _create_main(self) -> None:
         self.main = self.webview.create_window("Hades Control", self._url("main.html"), js_api=self.api,
-                                               width=1280, height=800, min_size=(1100, 680),
-                                               background_color="#0f1012")
+                                               width=1280, height=800, min_size=(1100, 680), frameless=True,
+                                               easy_drag=False, background_color="#0b0b0d")
         self.main.events.closing += self._main_closing
 
     def open_main(self) -> None:
@@ -237,6 +251,23 @@ class App:
             self.main.show()
             self.main.restore()
             self.refresh_windows()
+
+    def win_minimize(self) -> None:
+        if self.main is not None:
+            self.main.minimize()
+
+    def win_toggle_maximize(self) -> None:
+        if self.main is None:
+            return
+        if self._maximized:
+            self.main.restore()
+        else:
+            self.main.maximize()
+        self._maximized = not self._maximized
+
+    def win_close(self) -> None:
+        if self.main is not None:
+            self.main.hide()                             # back to the tray
 
     def _main_closing(self):
         if self.quitting:

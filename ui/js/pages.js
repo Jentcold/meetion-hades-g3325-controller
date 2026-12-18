@@ -256,7 +256,7 @@ export function bindingEditor(ctx, index, onSaved) {
 
 function buttons(root, ctx) {
   root.append(...header('Buttons', 'Click a button on the mouse to change what it does. Left click and scrolling stay fixed so the mouse always works.'));
-  const view = h('div', { id: 'mouse3d' }, h('div', { class: 'hotspots' }));
+  const view = h('div', { class: 'mouse-view' });
   const panel = h('div', { class: 'card', style: 'margin:0' });
   const names = ctx.state.buttons;
   let sel = 2;
@@ -270,7 +270,7 @@ function buttons(root, ctx) {
   const choose = (i) => { sel = Number(i); drawPanel(); };
   root.append(h('div', { class: 'mouse-wrap' }, view, panel));
   ctx.api.macros().then((r) => { ctx.macros = r.macros || []; drawPanel(); });
-  import('./mouse3d.js')
+  import('./mouse.js')
     .then((m) => { mouse = m.mountMouse(view, { names, labels: BUTTON_LABELS, describe: (i) => describe(ctx.active().buttons[i], ctx.macros), onPick: choose, logoColor: ctx.active().lighting.colors[0] }); mouse.select(sel); })
     .catch(() => {
       const list = h('div', { class: 'list', style: 'padding:16px' });
@@ -391,14 +391,6 @@ function box(ctx, title, page, ...kids) {
     h('h2', { class: 'box-title', title: 'Double-click to open the full page', ondblclick: () => ctx.go(...page.split('#').map((x, i) => (i ? '#' + x : x))) }, title), ...kids);
 }
 
-function profilePicker(ctx) {
-  const st = ctx.state;
-  return h('div', { class: 'picker', role: 'tablist', 'aria-label': 'Profile' }, st.profiles.map((p) =>
-    h('button', { class: 'chip' + (p.id === st.active_id ? ' on' : ''), role: 'tab', 'aria-selected': String(p.id === st.active_id),
-      onclick: async () => { await ctx.call('select_profile', p.id); ctx.refresh(); } },
-      p.name, p.id === st.normal_id ? h('span', { class: 'dot-badge', title: 'Default profile' }) : null)));
-}
-
 function home(root, ctx) {
   const names = ctx.state.buttons;
   let sel = null, mouse = null;
@@ -425,13 +417,13 @@ function home(root, ctx) {
     h('button', { class: 'btn small', style: 'margin-top:8px', onclick: () => { ctx.openMacro = 'new'; ctx.go('macros'); } }, 'New macro'));
 
   const light = lightingControls(ctx, true);
-  const view = h('div', { id: 'mouse3d', class: 'home-mouse' });
+  const view = h('div', { class: 'home-mouse' });
 
   root.append(h('div', { class: 'home' },
+    view,
     h('div', { class: 'col left' },
       box(ctx, 'Buttons', 'buttons', list, editor),
       box(ctx, 'Macros', 'macros', mlist)),
-    h('div', { class: 'col mid' }, profilePicker(ctx), view),
     h('div', { class: 'col right' },
       box(ctx, 'DPI & polling', 'settings#dpi-levels', h('div', { class: 'sub' }, 'DPI'), dpiSlider(ctx), h('div', { class: 'sub' }, 'Polling rate'), ...pollingSlider(ctx)),
       box(ctx, 'Lighting', 'lighting', ...light.effect, ...light.colours))));
@@ -439,9 +431,9 @@ function home(root, ctx) {
   ctx.macros = ctx.macros || [];
   drawButtons(); drawMacros();
   ctx.api.macros().then((r) => { ctx.macros = r.macros || []; drawButtons(); drawMacros(); });
-  import('./mouse3d.js')
+  import('./mouse.js')
     .then((m) => { mouse = m.mountMouse(view, { names, labels: BUTTON_LABELS, describe: (i) => describe(ctx.active().buttons[i], ctx.macros), onPick: pick, logoColor: ctx.active().lighting.colors[0] }); })
-    .catch(() => view.replaceChildren(h('p', { class: 'hint', style: 'padding:20px' }, '3D view unavailable — use the Buttons box.')));
+    .catch(() => {});
 }
 
 export const PAGES = { home, buttons, lighting, macros, settings };

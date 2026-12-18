@@ -71,3 +71,26 @@ def test_bridge_exposes_only_its_own_methods(tmp_path):
     nested = [n for n in public if not callable(getattr(api, n)) and hasattr(getattr(api, n), '__module__')]
     assert nested == []
     assert 'quit' not in public and 'app' not in public
+
+
+def test_window_buttons_reach_the_app(tmp_path):
+    from hades.app import AppApi
+    from hades.macros import MacroStore
+    from hades.profiles import Store
+
+    class Dev:
+        def submit(self, k, p): pass
+
+    calls = []
+
+    class FakeApp:
+        def win_minimize(self): calls.append('min')
+        def win_toggle_maximize(self): calls.append('max')
+        def win_close(self): calls.append('close')
+        def hide_flyout(self): calls.append('hide')
+
+    api = AppApi(Store(tmp_path / 'p.json'), Dev(), MacroStore(tmp_path / 'm.json'), debounce_s=0)
+    api.attach(FakeApp())
+    for f in (api.win_minimize, api.win_toggle_maximize, api.win_close, api.hide_flyout):
+        assert f()['ok']
+    assert calls == ['min', 'max', 'close', 'hide']
