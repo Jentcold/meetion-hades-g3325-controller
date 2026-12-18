@@ -1,7 +1,7 @@
 // Main window shell: waits for the Python bridge, keeps the state, draws the top bar and routes between pages.
 import { PAGES, h, followDpi } from './pages.js';
 import { toast } from './toast.js';
-import { startEmbers } from './embers.js';
+import { startEmbers, setGlow } from './embers.js';
 
 const $ = (s) => document.querySelector(s);
 const PAGE_NAMES = { home: '', buttons: 'Buttons', macros: 'Macros', lighting: 'Lighting', settings: 'Settings' };
@@ -23,6 +23,9 @@ export const ctx = {
   },
 };
 
+// The background glow and embers follow the saved lighting of the active profile.
+const syncGlow = () => { if (ctx.state) setGlow(ctx.active().lighting, ctx.state.effects, ctx.state.color_slots); };
+
 function render() {
   document.querySelectorAll('#menu button[data-page]').forEach((b) => b.classList.toggle('on', b.dataset.page === ctx.page));
   $('#page-name').textContent = PAGE_NAMES[ctx.page] ? '/ ' + PAGE_NAMES[ctx.page] : '';
@@ -40,6 +43,7 @@ function setMenu(open) {
 
 // -- top bar: profile pill (shows about 5 profiles, scrolls the rest) ---------------
 function drawPill() {
+  syncGlow();                                  // runs after every state update
   const st = ctx.state;
   $('#pill-name').textContent = ctx.active().name;
   $('#pill-list').replaceChildren(...st.profiles.map((p) => h('button', {

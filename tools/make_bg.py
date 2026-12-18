@@ -42,8 +42,8 @@ def main() -> None:
     <polyline points="-50,1000 520,330 760,1000" fill="none" stroke="#2c2e33" stroke-width="1.2"/>
     <polyline points="1650,1000 1080,300 840,1000" fill="none" stroke="#2c2e33" stroke-width="1.2"/>
   </g>
-  <rect width="1600" height="1000" fill="url(#ember)"/>
-  <path d="{m}" transform="translate(800 470) scale(15) translate(-24 -21)" fill="none" stroke="#e8462c" stroke-opacity=".09" stroke-width=".18" fill-rule="evenodd"/>
+  <!-- the coloured glow is drawn by the app (follows the mouse lighting), see .glow in theme.css -->
+  <path d="{m}" transform="translate(800 470) scale(15) translate(-24 -21)" fill="none" stroke="#ffffff" stroke-opacity=".05" stroke-width=".18" fill-rule="evenodd"/>
   <g>{"".join(embers)}</g>
   <rect width="1600" height="1000" fill="url(#vig)"/>
 </svg>

@@ -165,3 +165,16 @@ def test_no_reading_in_test_mode_or_when_switched_off(tmp_path, monkeypatch):
     monkeypatch.setattr(b, 'CURRENT_DPI_READ_VERIFIED', True)
     api, dev, _ = _reading_api(tmp_path, 2, dry_run=True)
     assert api.read_current_dpi()['level'] is None and dev.reads == []
+
+
+def test_deleting_a_macro_switches_off_buttons_that_used_it(tmp_path):
+    api, dev, store = make(tmp_path)
+    slot = api.save_macro({'name': 'AB', 'steps': [[1, 4], [2, 4]], 'repeat': 1})['slot']
+    assert api.set_binding(3, {'kind': 'macro', 'value': slot, 'mode': 0})['ok']
+    dev.submits.clear()
+    r = api.delete_macro(slot)
+    assert r == {'ok': True, 'buttons_cleared': 1}
+    st = store.load()
+    assert st.get(st.active_id).buttons[3].kind == 'disabled'
+    assert [k for k, _ in dev.submits] == ['matrix']         # the mouse gets the updated buttons
+    assert api.macros()['macros'] == []

@@ -1,6 +1,42 @@
 // Animated embers behind the app: they rise from the glow under the mouse, sway, flicker and fade.
+// The glow and the embers take the colour of the saved mouse lighting (setGlow).
 // Cheap: one canvas, ~60 dots, 30 fps, paused while the window is hidden; still for reduced motion.
-const COLORS = ['255,122,42', '232,70,44', '255,176,74', '255,90,30'];
+const glow = { mode: 'colors', list: [[232, 70, 44]], cur: [232, 70, 44], idx: 0, held: 0 };
+const OFF = [70, 70, 78];
+const HOLD_S = 4;                                   // seconds on each colour when there are several
+
+// lighting: the active profile's saved lighting; effects: the effect table from the app state
+export function setGlow(lighting, effects, slots = [0, 2, 3, 4]) {
+  const e = effects?.[lighting?.effect];
+  if (!e || /^off$/i.test(e.name)) { glow.mode = 'off'; return; }
+  if (!e.uses_colors) { glow.mode = 'rainbow'; return; }   // effects with the mouse's built-in colours
+  const cols = lighting.same_color ? [lighting.colors[0]] : slots.map((i) => lighting.colors[i]);
+  const uniq = cols.filter((c, i) => cols.findIndex((d) => d.join() === c.join()) === i);
+  glow.mode = 'colors'; glow.list = uniq.length ? uniq : [[232, 70, 44]]; glow.idx %= glow.list.length;
+}
+
+function hsl(h) {                                   // hue 0..360 -> rgb at full saturation
+  const f = (n) => { const k = (n + h / 30) % 12; return 255 * (0.5 - 0.5 * Math.max(-1, Math.min(k - 3, 9 - k, 1))); };
+  return [f(0), f(8), f(4)];
+}
+
+function stepGlow(dt, t) {
+  let target;
+  if (glow.mode === 'off') target = OFF;
+  else if (glow.mode === 'rainbow') target = hsl((t * 24) % 360);
+  else {
+    glow.held += dt;
+    if (glow.held > HOLD_S && glow.list.length > 1) { glow.held = 0; glow.idx = (glow.idx + 1) % glow.list.length; }
+    target = glow.list[glow.idx];
+  }
+  const k = Math.min(1, dt * 1.6);
+  glow.cur = glow.cur.map((v, i) => v + (target[i] - v) * k);
+  const c = glow.cur.map((v) => Math.round(v)).join(',');
+  document.documentElement.style.setProperty('--glow', c);
+  return glow.cur;
+}
+
+const tint = (c, f) => c.map((v) => Math.round(Math.min(255, v * f + (f > 1 ? 30 : 0)))).join(',');
 
 export function startEmbers(count = 60) {
   const cv = document.createElement('canvas');
@@ -22,7 +58,7 @@ export function startEmbers(count = 60) {
     p.r = [1, 1, 1.3, 1.7, 2.2][Math.floor(Math.random() * 5)];
     p.vy = 12 + Math.random() * 26 + (2.4 - p.r) * 6;           // px per second; small ones rise faster
     p.sway = 6 + Math.random() * 14; p.ph = Math.random() * 6.28; p.fr = 0.6 + Math.random() * 1.4;
-    p.c = COLORS[Math.floor(Math.random() * COLORS.length)];
+    p.c = [0.8, 1, 1.15, 1.3][Math.floor(Math.random() * 4)];     // shade of the glow colour
     p.top = H * (0.15 + Math.random() * 0.45);                    // fades out by this height
     return p;
   };
@@ -30,25 +66,31 @@ export function startEmbers(count = 60) {
   const ps = Array.from({ length: count }, () => spawn({}, true));
   const draw = (t) => {
     g.clearRect(0, 0, W, H);
+    const shades = { 0.8: tint(glow.cur, 0.8), 1: tint(glow.cur, 1), 1.15: tint(glow.cur, 1.15), 1.3: tint(glow.cur, 1.3) };
     for (const p of ps) {
+      const col = shades[p.c];
       const life = Math.max(0, Math.min(1, (p.y - p.top) / (H - p.top)));
       const flick = 0.75 + 0.25 * Math.sin(t * p.fr * 3 + p.ph);
       const a = 0.65 * life * flick;
       const x = p.x + Math.sin(t * p.fr + p.ph) * p.sway;
-      g.fillStyle = `rgba(${p.c},${a.toFixed(3)})`;
-      g.shadowColor = `rgba(${p.c},${(a * 0.8).toFixed(3)})`;
+      g.fillStyle = `rgba(${col},${a.toFixed(3)})`;
+      g.shadowColor = `rgba(${col},${(a * 0.8).toFixed(3)})`;
       g.shadowBlur = p.r * 4;
       g.beginPath(); g.arc(x, p.y, p.r, 0, 6.283); g.fill();
     }
   };
   addEventListener('resize', size);
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { draw(0); return; }
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    setInterval(() => { stepGlow(1, 0); draw(0); }, 1000);    // no movement; colour still follows the lighting
+    return;
+  }
   let last = performance.now();
   const tick = (now) => {
     requestAnimationFrame(tick);
     if (document.hidden || now - last < 33) return;
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
     for (const p of ps) { p.y -= p.vy * dt; if (p.y < p.top) spawn(p, false); }
+    stepGlow(dt, now / 1000);
     draw(now / 1000);
   };
   requestAnimationFrame(tick);

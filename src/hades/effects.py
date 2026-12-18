@@ -19,7 +19,7 @@ class Effect:
     effect: int
     uses_speed: bool
     uses_brightness: bool
-    speed_values: list[int] = field(default_factory=list)       # index = speed 0..4 (fast..slow as in vendor UI)
+    speed_values: list[int] = field(default_factory=list)       # index = speed 0..4 (0 = slowest, 4 = fastest; checked on the real mouse)
     brightness_values: list[int] = field(default_factory=list)  # index = brightness 1..4 minus 1
     uses_colors: bool = False
 

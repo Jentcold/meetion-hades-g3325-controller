@@ -291,10 +291,23 @@ class Api:
             return _ok(slot=m.slot)
 
     def delete_macro(self, slot: int) -> dict:
+        """Delete a macro; any button (in any profile) that played it is switched off."""
         with self._lock:
-            ms = [m for m in self._mstore.load() if m.slot != int(slot)]
+            slot = int(slot)
+            ms = [m for m in self._mstore.load() if m.slot != slot]
             self._mstore.save(ms)
-            return _ok()
+            cleared, active_changed = 0, False
+            for p in self._st.profiles:
+                for i, b in list(p.buttons.items()):
+                    if b.kind == "macro" and b.value == slot:
+                        p.buttons = {**p.buttons, i: Binding("disabled")}
+                        cleared += 1
+                        active_changed |= p is self._active()
+            if cleared:
+                self._save()
+            if active_changed:
+                self._submit("matrix", matrix_cmds(self._active().buttons))
+            return _ok(buttons_cleared=cleared)
 
     # -- misc ------------------------------------------------------------------
     def pause_autoswitch(self, paused: bool) -> dict:

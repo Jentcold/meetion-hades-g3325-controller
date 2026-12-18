@@ -51,6 +51,7 @@ export function describe(b, macros = []) {
     case 'dpi': return DPI_ACTIONS[b.value] || 'DPI';
     case 'macro': return 'Macro: ' + (macros.find((m) => m.slot === b.value)?.name || `slot ${b.value}`);
     case 'disabled': return 'Disabled';
+    case 'fire': return `Fire: ${MOUSE_ACTIONS[b.value] || keyName(b.value)} ${b.mode ? '×' + b.mode : 'nonstop'}`;
     default: return 'Kept from the MeeTion app';
   }
 }
@@ -93,7 +94,7 @@ function profileSettings(root, ctx) {
     h('div', { class: 'row', style: 'margin-top:16px' },
       p.id !== st.normal_id && h('button', { class: 'btn', onclick: async () => { await ctx.call('set_normal', p.id); ctx.refresh(); } }, 'Make default'),
       h('span', { class: 'grow' }),
-      p.id !== st.normal_id && h('button', { class: 'btn', onclick: async () => { if (confirm(`Delete "${p.name}"?`)) { await ctx.call('delete_profile', p.id); ctx.refresh(); } } }, 'Delete'))));
+      p.id !== st.normal_id && h('button', { class: 'btn', onclick: async () => { if (await confirmCard({ title: `Delete "${p.name}"?`, text: 'Its buttons, DPI and lighting settings are removed. This can\'t be undone.' })) { await ctx.call('delete_profile', p.id); ctx.refresh(); } } }, 'Delete'))));
 }
 
 // -- Lighting ------------------------------------------------------------------
@@ -113,7 +114,7 @@ function lightingControls(ctx, compact = false) {
     send(false); state.textContent = 'Saved';
   });
   undoBtn.addEventListener('click', () => ctx.refresh());
-  const speed = h('input', { type: 'range', min: 0, max: 4, step: 1, value: 4 - lt.speed });
+  const speed = h('input', { type: 'range', min: 0, max: 4, step: 1, value: lt.speed, 'aria-label': 'Speed' });   // right = faster (seen on the real mouse)
   const bright = h('input', { type: 'range', min: 1, max: 4, step: 1, value: lt.brightness });
   let picker, colourSync, speedRow, brightRow;
   const sync = () => {
@@ -132,7 +133,7 @@ function lightingControls(ctx, compact = false) {
     picker = h('div', { class: 'effects' });
     effects.forEach((e, i) => picker.append(h('button', { class: 'chip', onclick: () => { lt.effect = i; sync(); send(); } }, e.name)));
   }
-  speed.addEventListener('input', () => { lt.speed = 4 - Number(speed.value); fill(speed); });
+  speed.addEventListener('input', () => { lt.speed = Number(speed.value); fill(speed); });
   speed.addEventListener('change', send);
   bright.addEventListener('input', () => { lt.brightness = Number(bright.value); fill(bright); });
   bright.addEventListener('change', send);
@@ -255,9 +256,35 @@ function levelEditor(ctx) {
 }
 
 // -- Buttons ---------------------------------------------------------------------
+// An in-app confirm card (instead of the plain Windows pop-up). Resolves true if confirmed.
+export function confirmCard({ title, text, yes = 'Delete', danger = true }) {
+  return new Promise((done) => {
+    const finish = (v) => { back.remove(); document.removeEventListener('keydown', key); done(v); };
+    const key = (e) => { if (e.key === 'Escape') finish(false); };
+    const yesBtn = h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), onclick: () => finish(true) }, yes);
+    const card = h('div', { class: 'card confirm-card', role: 'alertdialog', 'aria-label': title },
+      h('h1', {}, title), h('p', { class: 'hint', style: 'margin:6px 0 18px' }, text),
+      h('div', { class: 'row', style: 'justify-content:flex-end' }, h('button', { class: 'btn', onclick: () => finish(false) }, 'Cancel'), yesBtn));
+    const back = h('div', { class: 'modal-back', onclick: (e) => { if (e.target === back) finish(false); } }, card);
+    document.addEventListener('keydown', key);
+    document.body.append(back);
+    yesBtn.focus();
+  });
+}
+
+async function deleteMacro(ctx, m) {
+  const users = ctx.state.profiles.reduce((n, p) => n + Object.values(p.buttons).filter((b) => b.kind === 'macro' && b.value === m.slot).length, 0);
+  const ok = await confirmCard({ title: `Delete "${m.name}"?`,
+    text: users ? `${users === 1 ? 'One button plays' : users + ' buttons play'} this macro. ${users === 1 ? 'It' : 'They'} will be switched off.` : 'No button uses it. This can\'t be undone.' });
+  if (!ok) return false;
+  const r = await ctx.call('delete_macro', m.slot);
+  if (r.ok) toast(r.buttons_cleared ? `Macro deleted; ${r.buttons_cleared} button${r.buttons_cleared > 1 ? 's' : ''} switched off` : 'Macro deleted');
+  return r.ok;
+}
+
 // The button card: click a button and this opens over the page, like the old app's key card,
 // with each kind of function as a tab and its choices as tiles.
-const TABS = [['mouse', 'Mouse'], ['key', 'Keyboard'], ['media', 'Media'], ['windows', 'Windows'], ['dpi', 'DPI'], ['macro', 'Macro'], ['disabled', 'Off']];
+const TABS = [['mouse', 'Mouse'], ['fire', 'Fire'], ['key', 'Keyboard'], ['media', 'Media'], ['windows', 'Windows'], ['dpi', 'DPI'], ['macro', 'Macro'], ['disabled', 'Off']];
 
 function tabOf(b) {
   if (b.kind === 'combo' || b.kind === 'key') return SHORTCUTS.some(([, m, v]) => m === b.mods && v === b.value) ? 'windows' : 'key';
@@ -298,6 +325,37 @@ export function openButtonCard(ctx, index, onSaved) {
         () => save({ kind: 'key', value: v, mods: m }), [...MODS.filter(([x]) => m & x).map(([, t]) => t), keyName(v)].join(' + ')))));
     else if (tab === 'dpi') body.append(tiles(...Object.entries(DPI_ACTIONS).map(([v, n]) =>
       tile(n, b.kind === 'dpi' && b.value === Number(v), () => save({ kind: 'dpi', value: Number(v) })))));
+    else if (tab === 'fire') {
+      // The old app's Fire function: press something several times quickly (a burst) per click.
+      const f = b.kind === 'fire' ? { ...b } : { kind: 'fire', value: 240, mods: 10, mode: 3 };
+      const isFire = b.kind === 'fire';
+      const fire = (patch) => save({ ...f, ...patch });
+      const cap = h('button', { class: 'tile' + (isFire && !MOUSE_ACTIONS[f.value] ? ' on' : '') },
+        isFire && !MOUSE_ACTIONS[f.value] ? keyName(f.value) : 'A key…', h('small', {}, 'Click, then press it'));
+      cap.addEventListener('keydown', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const u = hidUsage(e.code);
+        if (u != null && !(u >= 224 && u <= 231)) fire({ value: u });
+      });
+      const rate = h('input', { type: 'range', min: 1, max: 100, step: 1, value: Math.min(100, f.mods || 10), 'aria-label': 'Time between shots' });
+      const rateLbl = h('span', { class: 'val' }, `${rate.value} ms`);
+      rate.addEventListener('input', () => { rateLbl.textContent = `${rate.value} ms`; fill(rate); });
+      rate.addEventListener('change', () => fire({ mods: Number(rate.value) }));
+      fill(rate);
+      const shots = [2, 3, 4, 5, 10];
+      const custom = h('input', { type: 'number', min: 1, max: 255, value: f.mode || 3, style: 'width:72px', 'aria-label': 'Number of shots' });
+      custom.addEventListener('change', () => fire({ mode: Math.max(1, Math.min(255, Number(custom.value) || 1)) }));
+      body.append(
+        h('p', { class: 'hint', style: 'margin:0 0 12px' }, 'Each press fires a quick burst — handy in shooters.'),
+        h('div', { class: 'sub' }, 'What it presses'),
+        tiles(...[240, 241, 242].map((v) => tile(MOUSE_ACTIONS[v], isFire && f.value === v, () => fire({ value: v }))), cap),
+        h('div', { class: 'sub', style: 'margin-top:14px' }, 'Shots per press'),
+        tiles(...shots.map((n) => tile(`${n} shots`, isFire && f.mode === n, () => fire({ mode: n }))),
+          tile('Nonstop', isFire && f.mode === 0, () => fire({ mode: 0 }), 'While held'),
+          h('label', { class: 'tile' + (isFire && f.mode && !shots.includes(f.mode) ? ' on' : '') }, 'Other', custom)),
+        h('div', { class: 'sub', style: 'margin-top:14px' }, 'Time between shots'),
+        h('div', { class: 'row' }, rate, rateLbl));
+    }
     else if (tab === 'disabled') body.append(tiles(tile('Do nothing', b.kind === 'disabled', () => save({ kind: 'disabled' }), 'The button is switched off')));
     else if (tab === 'key') {
       const isKey = b.kind === 'key' || b.kind === 'combo';
@@ -360,6 +418,9 @@ function buttons(root, ctx) {
 
 function toastFixed() { import('./toast.js').then((t) => t.toast('Left click can\'t be changed, so the mouse always works.')); }
 
+const TRASH = () => { const t = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); t.setAttribute('viewBox', '0 0 24 24'); t.setAttribute('width', '16'); t.setAttribute('height', '16'); t.setAttribute('aria-hidden', 'true');
+  t.innerHTML = '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'; return t; };
+
 // -- Macros ----------------------------------------------------------------------
 function stepLabel([t, v]) {
   if (t === 0) return `wait ${v} ms`;
@@ -379,7 +440,9 @@ function macros(root, ctx) {
     ctx.macros = all;
     listCard.replaceChildren(h('h2', {}, `Your macros (${all.length} of 12)`),
       h('div', { class: 'list' }, all.length ? all.map((m) => h('div', { class: 'item' + (cur?.slot === m.slot ? ' on' : ''), onclick: () => edit(structuredClone(m)) },
-        h('span', { class: 'grow' }, m.name), h('span', { style: 'color:var(--muted);font-size:12px' }, `${m.steps.filter((s) => s[0] === 1 || s[0] === 3).length} presses`)))
+        h('span', { class: 'grow' }, m.name), h('span', { style: 'color:var(--muted);font-size:12px' }, `${m.steps.filter((s) => s[0] === 1 || s[0] === 3).length} presses`),
+        h('button', { class: 'icon-btn trash', 'aria-label': `Delete ${m.name}`, title: 'Delete',
+          onclick: async (e) => { e.stopPropagation(); if (await deleteMacro(ctx, m)) { if (cur?.slot === m.slot) { editCard.replaceChildren(); cur = null; } load(); } } }, TRASH())))
         : h('span', { style: 'color:var(--muted)' }, 'No macros yet.')),
       h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn primary', disabled: all.length >= 12, onclick: () => edit({ name: 'New macro', steps: [], repeat: 1 }) }, 'New macro')));
   };
@@ -397,7 +460,7 @@ function macros(root, ctx) {
       steps.replaceChildren(...m.steps.map((s, i) => h('div', { class: 'step' + (s[0] === 0 ? ' delay' : '') },
         h('span', { class: 'grow' }, stepLabel(s)),
         s[0] === 0 && (() => { const d = h('input', { type: 'number', min: 10, step: 10, value: s[1], style: 'width:80px' }); d.addEventListener('change', () => { s[1] = Math.max(10, Math.round(Number(d.value) / 10) * 10); drawSteps(); }); return d; })(),
-        h('button', { class: 'btn small', onclick: () => { m.steps.splice(i, 1); drawSteps(); } }, '×'))));
+        h('button', { class: 'icon-btn trash small', 'aria-label': 'Remove this step', title: 'Remove step', onclick: () => { m.steps.splice(i, 1); drawSteps(); } }, TRASH()))));
       if (!m.steps.length) steps.append(h('span', { style: 'color:var(--muted)' }, 'No steps yet.'));
     };
     const add = (t, v) => {
@@ -424,7 +487,7 @@ function macros(root, ctx) {
         h('span', { class: 'grow' }), h('button', { class: 'btn small', onclick: () => { m.steps.push([0, 50]); drawSteps(); } }, '+ pause')),
       h('div', { style: 'margin:12px 0' }, pad), steps,
       h('div', { class: 'row', style: 'margin-top:12px' }, h('span', {}, 'Play'), repeat, h('span', {}, 'time(s) per press'), h('span', { class: 'grow' }),
-        m.slot && h('button', { class: 'btn', onclick: async () => { if (confirm('Delete this macro?')) { await ctx.call('delete_macro', m.slot); editCard.replaceChildren(); cur = null; load(); } } }, 'Delete'),
+        m.slot && h('button', { class: 'btn danger-ghost', onclick: async () => { if (await deleteMacro(ctx, m)) { editCard.replaceChildren(); cur = null; load(); } } }, TRASH(), ' Delete macro'),
         h('button', { class: 'btn primary', onclick: async () => {
           m.name = name.value || 'Macro'; m.repeat = Math.max(1, Number(repeat.value) || 1);
           const r = await ctx.call('save_macro', m);
