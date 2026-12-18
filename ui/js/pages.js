@@ -131,7 +131,7 @@ function profileSettings(root, ctx) {
       h('button', { class: 'btn', onclick: async () => { const r = await ctx.call('new_profile', 'New profile'); if (r.ok) { await ctx.call('select_profile', r.id); ctx.refresh(); } } }, 'New profile (copy of this one)'))));
 
   const p = ctx.active();
-  const name = h('input', { type: 'text', value: p.name, maxlength: 40, class: 'grow' });
+  const name = h('input', { type: 'text', value: p.name, maxlength: 40, class: 'grow', 'aria-label': 'Profile name' });
   name.addEventListener('change', async () => { await ctx.call('save_profile', { id: p.id, name: name.value }); ctx.refresh(); });
   const games = h('div', { class: 'chips' }, p.games.length ? p.games.map((g) => h('span', { class: 'chip' }, gameLabel(g),
     h('span', { class: 'x', onclick: async () => { await ctx.call('set_games', p.id, p.games.filter((x) => x !== g)); ctx.refresh(); } }, '×')))
@@ -149,6 +149,17 @@ function profileSettings(root, ctx) {
       p.id !== st.normal_id && h('button', { class: 'btn', onclick: async () => { if (await confirmCard({ title: `Delete "${p.name}"?`, text: 'Its buttons, DPI and lighting settings are removed. This can\'t be undone.' })) { await ctx.call('delete_profile', p.id); ctx.refresh(); } } }, 'Delete'))));
 }
 
+// A small dot hinting at each effect: your colours for effects that use them, a rainbow for the
+// mouse's built-in ones, dark for Off.
+function fxDot(e, lt) {
+  const d = h('span', { class: 'fx-dot', 'aria-hidden': 'true' });
+  const c = lt.colors.map(hex);
+  d.style.background = /^off$/i.test(e.name) ? '#222'
+    : !e.uses_colors ? 'conic-gradient(#f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)'
+    : lt.same_color ? c[0] : `conic-gradient(${c.join(', ')}, ${c[0]})`;
+  return d;
+}
+
 // -- Lighting ------------------------------------------------------------------
 // The controls are built once and used both on their own tab and (compact) in the Home box.
 function lightingControls(ctx, compact = false) {
@@ -158,7 +169,11 @@ function lightingControls(ctx, compact = false) {
   const saveBtn = h('button', { class: 'btn primary', disabled: true }, 'Save');
   const undoBtn = h('button', { class: 'btn', disabled: true }, 'Undo changes');
   const state = h('span', { class: 'muted grow' });
-  const send = (dirty = true) => { saveBtn.disabled = undoBtn.disabled = !dirty; state.textContent = dirty ? 'Not saved yet' : ''; };
+  const send = (dirty = true) => {
+    saveBtn.disabled = undoBtn.disabled = !dirty; state.textContent = dirty ? 'Not saved yet' : '';
+    actionsRow?.classList.toggle('dirty', dirty);
+  };
+  let actionsRow;
   saveBtn.addEventListener('click', async () => {
     const r = await ctx.call('set_lighting', lt);
     if (r?.ok === false) return;
@@ -183,7 +198,7 @@ function lightingControls(ctx, compact = false) {
     picker.addEventListener('change', () => { lt.effect = Number(picker.value); sync(); send(); });
   } else {
     picker = h('div', { class: 'effects' });
-    effects.forEach((e, i) => picker.append(h('button', { class: 'chip', onclick: () => { lt.effect = i; sync(); send(); } }, e.name)));
+    effects.forEach((e, i) => picker.append(h('button', { class: 'chip', onclick: () => { lt.effect = i; sync(); send(); } }, fxDot(e, lt), e.name)));
   }
   speed.addEventListener('input', () => { lt.speed = Number(speed.value); fill(speed); });
   speed.addEventListener('change', send);
@@ -231,7 +246,8 @@ function lightingControls(ctx, compact = false) {
   syncColours();
   colourSync = syncColours;
   const colours = [sw, sameRow, note];
-  const actions = h('div', { class: 'row save-row' }, state, undoBtn, saveBtn);
+  const actions = actionsRow = h('div', { class: 'row save-row' + (compact ? '' : ' page-lighting-save') }, state, undoBtn, saveBtn);
+  if (!compact) state.textContent = 'All changes saved';
   return { effect, colours, actions };
 }
 
@@ -244,7 +260,7 @@ function lighting(root, ctx) {
     h('p', { class: 'hint', style: 'margin:0 0 12px' }, t ? `Measured for ${e.name}: about ${t.seconds.toFixed(2)} s per colour. Measure again if the background drifts.`
       : `The app can't see your mouse's lights, so the background guesses how fast ${e.name} changes colour. Measure it once to match.`),
     h('button', { class: 'btn', onclick: () => openTimingCard(ctx) }, t ? 'Measure again' : 'Measure the speed'));
-  root.append(h('div', { class: 'card' }, h('h2', {}, 'Effect'), ...c.effect), h('div', { class: 'card' }, h('h2', {}, 'Effect colours'), ...c.colours), c.actions, timing || '');
+  root.append(h('div', { class: 'card' }, h('h2', {}, 'Effect'), ...c.effect), h('div', { class: 'card' }, h('h2', {}, 'Effect colours'), ...c.colours), timing || '', c.actions);
 }
 
 // Tap along with the mouse: each tap marks a colour change; the median gap is the time per colour.
