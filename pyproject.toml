@@ -1,0 +1,13 @@
+[project]
+name = "hades-control"
+version = "0.1.0"
+description = "Tray app replacing the MeeTion Hades mouse software"
+requires-python = ">=3.13"
+dependencies = ["pywebview>=5", "pystray>=0.19", "Pillow>=10"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pyinstaller>=6"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
