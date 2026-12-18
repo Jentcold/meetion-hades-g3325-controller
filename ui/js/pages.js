@@ -629,6 +629,25 @@ function settings(root, ctx) {
   auto.addEventListener('change', () => ctx.call('set_setting', 'autostart', auto.checked));
   const pause = h('input', { type: 'checkbox', checked: !!ctx.state.paused });
   pause.addEventListener('change', async () => { await ctx.call('pause_autoswitch', pause.checked); ctx.refresh(false); });
+  // Tray panel shortcut: click the box, press the new combination.
+  const pretty = (c) => c.split('+').map((p) => (p.length > 1 ? p[0].toUpperCase() + p.slice(1) : p.toUpperCase())).join(' + ');
+  const KEYS = { Control: 'ctrl', Alt: 'alt', Shift: 'shift', Meta: 'win' };
+  const hk = h('button', { class: 'capture hotkey', 'aria-label': 'Tray panel shortcut' }, pretty(s.tray_hotkey || 'ctrl+alt+h'));
+  hk.addEventListener('focus', () => { hk.textContent = 'Press the new shortcut…'; });
+  hk.addEventListener('blur', () => { hk.textContent = pretty(ctx.state.settings?.tray_hotkey || 'ctrl+alt+h'); });
+  hk.addEventListener('keydown', async (e) => {
+    e.preventDefault();
+    if (e.key === 'Escape') { hk.blur(); return; }
+    if (KEYS[e.key]) return;                                       // wait for the main key
+    const key = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : /^Digit\d$/.test(e.code) ? e.code.slice(5) : /^F\d{1,2}$/.test(e.key) ? e.key : null;
+    const mods = [e.ctrlKey && 'ctrl', e.altKey && 'alt', e.shiftKey && 'shift', e.metaKey && 'win'].filter(Boolean);
+    if (!key) { toast('Use a letter, number or F1–F12 with Ctrl, Alt, Shift or Win', true); return; }
+    if (!mods.length) { toast('Hold Ctrl, Alt, Shift or Win with the key', true); return; }
+    const r = await ctx.call('set_hotkey', [...mods, key.toLowerCase()].join('+'));
+    if (r.ok) { toast('Shortcut changed to ' + pretty(r.hotkey)); hk.blur(); hk.textContent = pretty(r.hotkey); }
+  });
+  root.append(h('div', { class: 'card' }, h('h2', {}, 'Tray panel shortcut'),
+    h('p', { class: 'hint', style: 'margin:0 0 10px' }, 'Opens or closes the quick panel from anywhere. Click the box and press a new shortcut to change it.'), hk));
   root.append(h('div', { class: 'card' },
     h('label', { class: 'check' }, auto, 'Start with Windows (in the tray, no window)'),
     h('label', { class: 'check', style: 'margin-top:10px' }, pause, 'Pause automatic game profiles')));

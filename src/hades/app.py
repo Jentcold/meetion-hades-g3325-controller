@@ -44,19 +44,19 @@ def data_dir(override: str | None) -> Path:
 
 
 class Settings:
-    DEFAULTS = {"autostart": False, "dry_run": False, "first_write_ok": False}
+    DEFAULTS = {"autostart": False, "dry_run": False, "first_write_ok": False, "tray_hotkey": HOTKEY}
 
     def __init__(self, path: Path):
         self.path = Path(path)
         self.data = dict(self.DEFAULTS)
         try:
             loaded = json.loads(self.path.read_text(encoding="utf-8"))
-            self.data.update({k: bool(v) for k, v in loaded.items() if k in self.DEFAULTS})
+            self.data.update({k: type(self.DEFAULTS[k])(v) for k, v in loaded.items() if k in self.DEFAULTS})
         except (OSError, ValueError, AttributeError):
             pass
 
     def set(self, key: str, value: Any) -> None:
-        self.data[key] = bool(value)
+        self.data[key] = type(self.DEFAULTS.get(key, False))(value)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(self.path.name + ".tmp")
         tmp.write_text(json.dumps(self.data, indent=1), encoding="utf-8")
@@ -94,6 +94,10 @@ def set_autostart(enabled: bool) -> None:
                 winreg.DeleteValue(k, APP_NAME)
             except FileNotFoundError:
                 pass
+
+
+def hotkey_label(combo: str) -> str:
+    return "+".join(p.strip().capitalize() if len(p.strip()) > 1 else p.strip().upper() for p in combo.split("+"))
 
 
 def window_size(screen_w: int, screen_h: int) -> tuple[int, int]:
@@ -195,6 +199,7 @@ class App:
         self._flyout_hidden_at = None
         self._maximized = False
         self.icon = None
+        self._hotkey = None
         self.quitting = False
         self.open_at_start = args.open
 
@@ -204,7 +209,18 @@ class App:
         return self._present
 
     # settings and switching
-    def _on_setting(self, key: str, value: bool) -> None:
+    def _on_setting(self, key: str, value: Any):
+        if key == "tray_hotkey":                          # swap shortcuts; keep the old one if the new is taken
+            from . import hotkey
+            new = hotkey.start(value, self.toggle_flyout, log.warning)
+            if not new.ok:
+                return False
+            if self._hotkey is not None:
+                self._hotkey.stop()
+            self._hotkey = new
+            self.settings.set(key, value)
+            self._update_menu()
+            return True
         self.settings.set(key, value)
         if key == "autostart":
             set_autostart(value)
@@ -321,7 +337,7 @@ class App:
         return pystray.Menu(
             pystray.MenuItem("Quick settings", lambda: self.toggle_flyout(), default=True, visible=False),
             pystray.MenuItem("Open Hades Control", lambda: self.open_main()),
-            pystray.MenuItem("Quick panel (Ctrl+Alt+H)", lambda: self.toggle_flyout()),
+            pystray.MenuItem(f"Quick panel ({hotkey_label(self.settings.data['tray_hotkey'])})", lambda: self.toggle_flyout()),
             pystray.MenuItem("Profile", profiles),
             pystray.MenuItem("Pause automatic profiles", lambda: self._toggle_pause(), checked=lambda _i: self.api.paused),
             pystray.Menu.SEPARATOR,
@@ -358,7 +374,7 @@ class App:
         self.presence.start()
         self.watcher.start()
         from . import hotkey
-        hotkey.start(HOTKEY, self.toggle_flyout, log.warning)
+        self._hotkey = hotkey.start(self.settings.data["tray_hotkey"], self.toggle_flyout, log.warning)
         from . import clickaway
         clickaway.watch(lambda: self._flyout_shown, lambda: self._flyout_shown_at, self._click_away)
         if self.open_at_start:

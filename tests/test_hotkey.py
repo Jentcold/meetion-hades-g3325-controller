@@ -14,3 +14,13 @@ def test_parse_function_key():
 def test_parse_rejects(bad):
     with pytest.raises(ValueError):
         parse(bad)
+
+
+def test_register_and_stop_real_hotkey():
+    from hades.hotkey import start
+    h = start('ctrl+alt+shift+f12', lambda: None, log=lambda m: None)
+    assert h.ok
+    h.stop()
+    h2 = start('ctrl+alt+shift+f12', lambda: None, log=lambda m: None)   # free again after stop
+    assert h2.ok
+    h2.stop()

@@ -190,3 +190,17 @@ def test_light_timing_is_measured_saved_and_scaled(tmp_path):
     assert not api.set_light_timing(1, 2, [1.0])['ok']                               # needs a few taps
     again = Api(store, FakeDevice(), MacroStore(tmp_path / 'm.json'), debounce_s=0, timing_path=path)
     assert again.get_state()['light_timing'] == {'1': {'speed': 2, 'seconds': 1.0}}
+
+
+def test_tray_shortcut_is_checked_then_handed_to_the_app(tmp_path):
+    seen = []
+    ps = import_vendor(VENDOR)
+    store = Store(tmp_path / 'p.json'); store.save(State(ps, ps[0].id, ps[0].id))
+    api = Api(store, FakeDevice(), MacroStore(tmp_path / 'm.json'), debounce_s=0,
+              settings={'tray_hotkey': 'ctrl+alt+h'}, on_setting=lambda k, v: seen.append((k, v)) or True)
+    assert api.set_hotkey('Ctrl+Shift+F9') == {'ok': True, 'hotkey': 'ctrl+shift+f9'}
+    assert seen == [('tray_hotkey', 'ctrl+shift+f9')]
+    assert not api.set_hotkey('ctrl+alt')['ok']                    # no key
+    api2 = Api(store, FakeDevice(), MacroStore(tmp_path / 'm.json'), debounce_s=0,
+               settings={'tray_hotkey': 'ctrl+alt+h'}, on_setting=lambda k, v: False)
+    assert not api2.set_hotkey('ctrl+alt+j')['ok']                 # taken by another program

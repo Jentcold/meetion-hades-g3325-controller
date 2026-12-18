@@ -347,6 +347,19 @@ class Api:
 
     SETTING_KEYS = ("autostart", "dry_run", "first_write_ok")
 
+    def set_hotkey(self, combo: str) -> dict:
+        """Change the shortcut that opens the tray panel."""
+        from .hotkey import parse
+        combo = "+".join(p.strip().lower() for p in str(combo).split("+") if p.strip())
+        try:
+            parse(combo)
+        except ValueError as e:
+            return _err(str(e))
+        if self._on_setting("tray_hotkey", combo) is False:
+            return _err("Another program already uses that shortcut. Try a different one.")
+        self._settings["tray_hotkey"] = combo
+        return _ok(hotkey=combo)
+
     def set_setting(self, key: str, value: Any) -> dict:
         if key not in self.SETTING_KEYS:
             return _err(f"unknown setting {key!r}")

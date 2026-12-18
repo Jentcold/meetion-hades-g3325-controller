@@ -33,19 +33,47 @@ def parse(combo: str) -> tuple[int, int]:
     return mods, vk
 
 
-def start(combo: str, on_press: Callable[[], None], log: Callable[[str], None] = print) -> None:
+class Hotkey:
+    """A registered shortcut. ok is False if another program already uses it."""
+
+    def __init__(self) -> None:
+        self.ok = False
+        self._tid = 0
+
+    def stop(self) -> None:
+        if self._tid:
+            ctypes.WinDLL("user32").PostThreadMessageW(self._tid, WM_QUIT, 0, 0)
+            self._tid = 0
+
+
+WM_QUIT = 0x0012
+
+
+def start(combo: str, on_press: Callable[[], None], log: Callable[[str], None] = print) -> Hotkey:
+    """Register the shortcut on its own thread; returns once Windows has said yes or no."""
     mods, vk = parse(combo)
+    hk, ready = Hotkey(), threading.Event()
 
     def loop() -> None:
-        u32 = ctypes.WinDLL("user32", use_last_error=True)
-        if not u32.RegisterHotKey(None, 1, mods | MOD_NOREPEAT, vk):
+        u32, k32 = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("kernel32")
+        hk._tid = k32.GetCurrentThreadId()
+        hk.ok = bool(u32.RegisterHotKey(None, 1, mods | MOD_NOREPEAT, vk))
+        if not hk.ok:
             log(f"shortcut {combo} is taken by another program (error {ctypes.get_last_error()})")
+            hk._tid = 0
+            ready.set()
             return
+        ready.set()
         msg = W.MSG()
-        while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-            if msg.message == WM_HOTKEY:
-                try:
-                    on_press()
-                except Exception as e:      # never let a callback end the loop
-                    log(f"shortcut action failed: {e}")
+        try:
+            while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                if msg.message == WM_HOTKEY:
+                    try:
+                        on_press()
+                    except Exception as e:      # never let a callback end the loop
+                        log(f"shortcut action failed: {e}")
+        finally:
+            u32.UnregisterHotKey(None, 1)
     threading.Thread(target=loop, daemon=True, name="hades-hotkey").start()
+    ready.wait(2)
+    return hk

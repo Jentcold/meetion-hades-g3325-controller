@@ -25,7 +25,7 @@ def test_parse_args():
 
 def test_settings_roundtrip(tmp_path):
     s = Settings(tmp_path / 'settings.json')
-    assert s.data == {'autostart': False, 'dry_run': False, 'first_write_ok': False}
+    assert s.data == {'autostart': False, 'dry_run': False, 'first_write_ok': False, 'tray_hotkey': 'ctrl+alt+h'}
     s.set('first_write_ok', True)
     assert Settings(tmp_path / 'settings.json').data['first_write_ok'] is True
 
@@ -101,3 +101,9 @@ def test_window_size_fits_screen():
     assert window_size(1920, 1080) == (1280, 800)
     assert window_size(1536, 864) == (1280, 750)      # 1080p at 125 % scaling
     assert window_size(1280, 720) == (1126, 618)
+
+
+def test_settings_keep_the_shortcut_as_text(tmp_path):
+    s = Settings(tmp_path / 'settings.json')
+    s.set('tray_hotkey', 'ctrl+shift+f9')
+    assert Settings(tmp_path / 'settings.json').data['tray_hotkey'] == 'ctrl+shift+f9'
