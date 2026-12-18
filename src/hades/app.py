@@ -322,7 +322,7 @@ class App:
         self._flyout_shown = self._want == "flyout"
         if self._want == "main":
             self._create_main()
-        webview.start(gui="edgechromium", private_mode=True)
+        webview.start(gui="edgechromium", private_mode=True, http_server=True)
         os._exit(0)
 
 
