@@ -7,7 +7,7 @@ from dataclasses import asdict
 from typing import Any, Callable
 
 from .bindings import BUTTONS, Binding, editable, matrix_cmds
-from .effects import DEFAULT_EFFECTS, EffectTable, effect_packet
+from .effects import COLOR_SLOTS, DEFAULT_EFFECTS, EffectTable, effect_packet
 from .macros import Macro, MacroStore, upload_packets
 from .profiles import Lighting, Profile, State, Store, _to_json, new_id, profile_packets
 from .protocol import MacroTooLong, colors_cmds, current_dpi_cmd, parse_current_dpi, dpi_byte, dpi_cmds, encode_dpi_table, report_rate_cmd
@@ -73,6 +73,7 @@ class Api:
         with self._lock:
             d = _to_json(self._st)
             d["effects"] = [asdict(e) for e in self._effects]
+            d["color_slots"] = list(COLOR_SLOTS)
             d["buttons"] = {str(k): v for k, v in BUTTONS.items()}
             d["paused"] = self.paused
             d["settings"] = dict(self._settings)

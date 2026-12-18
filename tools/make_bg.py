@@ -8,7 +8,7 @@ OUT = Path(__file__).resolve().parents[1] / "ui" / "img" / "bg.svg"
 def main() -> None:
     rnd = random.Random(7)
     embers = []
-    for _ in range(70):
+    for _ in range(0):          # embers are animated now (ui/js/embers.js)
         x = rnd.gauss(800, 380)
         y = 1000 - abs(rnd.gauss(0, 330))
         r = rnd.choice([1, 1, 1.4, 1.8, 2.4])

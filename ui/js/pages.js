@@ -25,16 +25,28 @@ const rgb = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16));
 export const BUTTON_LABELS = { left: 'Left click', right: 'Right click', wheel_click: 'Wheel click', side_back: 'Side: back',
   side_forward: 'Side: forward', side_third: 'Side: third button', dpi_up: 'DPI +', dpi_down: 'DPI −' };
 export const MOUSE_ACTIONS = { 240: 'Left click', 241: 'Right click', 242: 'Middle click', 244: 'Back', 243: 'Forward' };
-export const MEDIA = { 233: 'Volume up', 234: 'Volume down', 226: 'Mute', 205: 'Play / pause', 181: 'Next track', 182: 'Previous track' };
-const DPI_ACTIONS = { 1: 'DPI up', 2: 'DPI down', 3: 'DPI cycle' };
-const MACRO_MODES = { 0: 'Play the set number of times', 1: 'Repeat while held', 2: 'Press to start / stop' };
+// Choices copied from the old MeeTion app's button card (Mouse, Media, Windows, DPI, Macro functions).
+export const MEDIA = { 387: 'Media player', 205: 'Play / pause', 183: 'Stop', 181: 'Next track', 182: 'Previous track',
+  226: 'Mute', 233: 'Volume up', 234: 'Volume down', 404: 'My PC', 545: 'Search', 547: 'Browser home' };
+const MEDIA_ORDER = [387, 205, 183, 181, 182, 226, 233, 234];
+const WIN_MEDIA = [404, 545, 547];
+// Windows shortcuts as key + modifiers (Ctrl 1, Shift 2, Alt 4, Win 8; keys are HID usages).
+const SHORTCUTS = [['Desktop', 8, 0x07], ['Run', 8, 0x15], ['Maximise', 8, 0x52], ['Minimise', 8, 0x51],
+  ['New', 1, 0x11], ['Cut', 1, 0x1B], ['Copy', 1, 0x06], ['Paste', 1, 0x19], ['Save', 1, 0x16], ['Print', 1, 0x13],
+  ['Find', 1, 0x09], ['Undo', 1, 0x1D], ['Redo', 1, 0x1C], ['Select all', 1, 0x04]];
+const DPI_ACTIONS = { 1: 'DPI up', 2: 'DPI down', 3: 'DPI loop' };
+const MACRO_MODES = { 0: 'Runs once when pressed', 2: 'Loops until any button is pressed', 1: 'Loops until the button is released' };
 const MODS = [[1, 'Ctrl'], [2, 'Shift'], [4, 'Alt'], [8, 'Win']];
 
 export function describe(b, macros = []) {
   if (!b) return 'Disabled';
   switch (b.kind) {
     case 'mouse': return MOUSE_ACTIONS[b.value] || 'Mouse button';
-    case 'key': case 'combo': return [...MODS.filter(([m]) => b.mods & m).map(([, n]) => n), keyName(b.value)].join(' + ');
+    case 'key': case 'combo': {
+      const sc = SHORTCUTS.find(([, m, v]) => m === b.mods && v === b.value);
+      if (sc) return sc[0];
+      return [...MODS.filter(([m]) => b.mods & m).map(([, n]) => n), keyName(b.value)].join(' + ');
+    }
     case 'media': return MEDIA[b.value] || 'Media key';
     case 'dpi': return DPI_ACTIONS[b.value] || 'DPI';
     case 'macro': return 'Macro: ' + (macros.find((m) => m.slot === b.value)?.name || `slot ${b.value}`);
@@ -92,13 +104,15 @@ function lightingControls(ctx, compact = false) {
   const send = () => ctx.call('set_lighting', lt);
   const speed = h('input', { type: 'range', min: 0, max: 4, step: 1, value: 4 - lt.speed });
   const bright = h('input', { type: 'range', min: 1, max: 4, step: 1, value: lt.brightness });
-  let picker;
+  let picker, colourSync, speedRow, brightRow;
   const sync = () => {
     const e = effects[lt.effect] || effects[0];
     if (compact) picker.value = lt.effect;
     else picker.querySelectorAll('.chip').forEach((c, i) => c.classList.toggle('on', i === lt.effect));
     speed.disabled = !e.uses_speed; bright.disabled = !e.uses_brightness;
+    if (speedRow) { speedRow.style.display = e.uses_speed ? '' : 'none'; brightRow.style.display = e.uses_brightness ? '' : 'none'; }
     [speed, bright].forEach(fill);
+    colourSync?.();
   };
   if (compact) {
     picker = h('select', { class: 'grow' }, effects.map((e, i) => h('option', { value: i }, e.name)));
@@ -112,25 +126,40 @@ function lightingControls(ctx, compact = false) {
   bright.addEventListener('input', () => { lt.brightness = Number(bright.value); fill(bright); });
   bright.addEventListener('change', send);
   const lw = compact ? 'width:74px' : 'width:90px';
-  const effect = [compact ? h('div', { class: 'row' }, h('span', { style: lw }, 'Effect'), picker) : picker,
-    h('div', { class: 'row', style: compact ? '' : 'margin-top:16px' }, h('span', { style: lw }, 'Speed'), speed),
-    h('div', { class: 'row' }, h('span', { style: lw }, 'Brightness'), bright)];
+  // Like the old app, an effect shows only the controls it uses.
+  speedRow = h('div', { class: 'row', style: compact ? '' : 'margin-top:16px' }, h('span', { style: lw }, 'Speed'), speed);
+  brightRow = h('div', { class: 'row', style: compact ? '' : 'margin-top:16px' }, h('span', { style: lw }, 'Brightness'), bright);
+  const effect = [compact ? h('div', { class: 'row' }, h('span', { style: lw }, 'Effect'), picker) : picker, speedRow, brightRow];
 
+  // Colours, as the old app had them: 4 slots, only for effects that use your own colours.
+  const slots = ctx.state.color_slots || [0, 2, 3, 4];
   const sw = h('div', { class: 'swatches' + (compact ? ' small' : '') });
   const same = h('input', { type: 'checkbox', checked: lt.same_color });
+  const note = h('p', { class: 'muted', style: 'margin:8px 0 0' }, 'This effect uses the mouse\'s built-in colours.');
   const drawSwatches = () => {
     sw.replaceChildren();
-    lt.colors.forEach((c, i) => {
-      const inp = h('input', { type: 'color', value: hex(c), disabled: lt.same_color && i > 0, title: `Colour ${i + 1}` });
-      inp.addEventListener('input', () => { lt.colors[i] = rgb(inp.value); if (lt.same_color) lt.colors = lt.colors.map(() => rgb(inp.value)); });
+    slots.forEach((slot, n) => {
+      const inp = h('input', { type: 'color', value: hex(lt.colors[slot]), disabled: lt.same_color && n > 0, title: `Colour ${n + 1}` });
+      inp.addEventListener('input', () => { lt.colors[slot] = rgb(inp.value); if (lt.same_color) lt.colors = lt.colors.map(() => rgb(inp.value)); });
       inp.addEventListener('change', () => { drawSwatches(); send(); });
-      sw.append(h('div', { class: 'swatch' }, inp, compact ? null : (lt.same_color && i === 0 ? 'All' : `${i + 1}`)));
+      sw.append(h('div', { class: 'swatch' }, inp, compact ? null : (lt.same_color && n === 0 ? 'All' : `${n + 1}`)));
     });
   };
-  same.addEventListener('change', () => { lt.same_color = same.checked; drawSwatches(); send(); });
+  same.addEventListener('change', () => {
+    lt.same_color = same.checked;
+    if (same.checked) lt.colors = lt.colors.map(() => [...lt.colors[slots[0]]]);
+    drawSwatches(); send();
+  });
+  const sameRow = h('label', { class: 'check', style: 'margin-top:12px' }, same, 'Use one colour');
+  const syncColours = () => {
+    const own = (effects[lt.effect] || effects[0]).uses_colors;
+    sw.style.display = own ? '' : 'none'; sameRow.style.display = own ? '' : 'none'; note.style.display = own ? 'none' : '';
+  };
   drawSwatches();
   sync();
-  const colours = [sw, h('label', { class: 'check', style: 'margin-top:12px' }, same, 'Use one colour')];
+  syncColours();
+  colourSync = syncColours;
+  const colours = [sw, sameRow, note];
   return { effect, colours };
 }
 
@@ -214,92 +243,110 @@ function levelEditor(ctx) {
 }
 
 // -- Buttons ---------------------------------------------------------------------
-export function bindingEditor(ctx, index, onSaved) {
-  const p = ctx.active();
-  const cur = p.buttons[index] || { kind: 'disabled', value: 0, mods: 0, mode: 0 };
-  const b = { kind: cur.kind === 'combo' ? 'key' : cur.kind, value: cur.value, mods: cur.mods, mode: cur.mode };
-  const box = h('div', {});
+// The button card: click a button and this opens over the page, like the old app's key card,
+// with each kind of function as a tab and its choices as tiles.
+const TABS = [['mouse', 'Mouse'], ['key', 'Keyboard'], ['media', 'Media'], ['windows', 'Windows'], ['dpi', 'DPI'], ['macro', 'Macro'], ['disabled', 'Off']];
+
+function tabOf(b) {
+  if (b.kind === 'combo' || b.kind === 'key') return SHORTCUTS.some(([, m, v]) => m === b.mods && v === b.value) ? 'windows' : 'key';
+  if (b.kind === 'media') return WIN_MEDIA.includes(b.value) ? 'windows' : 'media';
+  return TABS.some(([k]) => k === b.kind) ? b.kind : 'mouse';
+}
+
+export function openButtonCard(ctx, index, onSaved) {
+  const nm = ctx.state.buttons[index];
+  const cur = ctx.active().buttons[index] || { kind: 'disabled', value: 0, mods: 0, mode: 0 };
+  let b = { ...cur };
+  let tab = tabOf(cur);
   const macros = ctx.macros || [];
-  const KINDS = { mouse: 'Mouse button', key: 'Keyboard key', media: 'Media key', dpi: 'DPI', macro: 'Macro', disabled: 'Disabled' };
-  const kind = h('select', {}, Object.entries(KINDS).map(([k, n]) => h('option', { value: k, selected: k === b.kind }, n)),
-    !KINDS[b.kind] && h('option', { value: b.kind, selected: true }, 'Kept from the MeeTion app'));
-  const detail = h('div', { style: 'margin-top:10px' });
-  const save = async () => { const r = await ctx.call('set_binding', index, b); if (r.ok) { await ctx.refresh(false); onSaved?.(); } };
-  const opts = (map, sel) => Object.entries(map).map(([v, n]) => h('option', { value: v, selected: Number(v) === sel }, n));
-  const drawDetail = () => {
-    detail.replaceChildren();
-    if (b.kind === 'mouse') {
-      const s = h('select', {}, opts(MOUSE_ACTIONS, b.value));
-      if (!MOUSE_ACTIONS[b.value]) b.value = 240;
-      s.addEventListener('change', () => { b.value = Number(s.value); save(); });
-      detail.append(s);
-    } else if (b.kind === 'key') {
-      const cap = h('button', { class: 'btn' }, b.value ? describe({ kind: 'key', value: b.value, mods: b.mods }) : 'Click, then press a key');
+  const now = h('span', { class: 'muted' });
+  const tabs = h('div', { class: 'seg', role: 'tablist' });
+  const body = h('div', { class: 'card-body' });
+  const save = async (nb) => {
+    b = { kind: nb.kind, value: nb.value ?? 0, mods: nb.mods ?? 0, mode: nb.mode ?? 0 };
+    const r = await ctx.call('set_binding', index, b);
+    if (r.ok) { await ctx.refresh(false); onSaved?.(); }
+    draw();
+  };
+  const tile = (label, on, pickIt, sub) => h('button', { class: 'tile' + (on ? ' on' : ''), onclick: pickIt }, label, sub ? h('small', {}, sub) : null);
+  const tiles = (...xs) => h('div', { class: 'tiles' }, ...xs);
+  const draw = () => {
+    now.textContent = 'Now: ' + describe(b, macros);
+    tabs.replaceChildren(...TABS.map(([k, n]) => h('button', { class: 'seg-btn' + (k === tab ? ' on' : ''), role: 'tab', onclick: () => { tab = k; draw(); } }, n)));
+    body.replaceChildren();
+    if (!TABS.some(([k]) => k === b.kind) && b.kind !== 'combo')
+      body.append(h('p', { class: 'hint' }, 'This button has a setting from the MeeTion app that this app keeps as it is. Pick anything below to replace it.'));
+    if (tab === 'mouse') body.append(tiles(...Object.entries(MOUSE_ACTIONS).map(([v, n]) =>
+      tile(n, b.kind === 'mouse' && b.value === Number(v), () => save({ kind: 'mouse', value: Number(v) })))));
+    else if (tab === 'media') body.append(tiles(...MEDIA_ORDER.map((v) =>
+      tile(MEDIA[v], b.kind === 'media' && b.value === v, () => save({ kind: 'media', value: v })))));
+    else if (tab === 'windows') body.append(tiles(
+      ...WIN_MEDIA.map((v) => tile(MEDIA[v], b.kind === 'media' && b.value === v, () => save({ kind: 'media', value: v }))),
+      ...SHORTCUTS.map(([n, m, v]) => tile(n, (b.kind === 'key' || b.kind === 'combo') && b.mods === m && b.value === v,
+        () => save({ kind: 'key', value: v, mods: m }), [...MODS.filter(([x]) => m & x).map(([, t]) => t), keyName(v)].join(' + ')))));
+    else if (tab === 'dpi') body.append(tiles(...Object.entries(DPI_ACTIONS).map(([v, n]) =>
+      tile(n, b.kind === 'dpi' && b.value === Number(v), () => save({ kind: 'dpi', value: Number(v) })))));
+    else if (tab === 'disabled') body.append(tiles(tile('Do nothing', b.kind === 'disabled', () => save({ kind: 'disabled' }), 'The button is switched off')));
+    else if (tab === 'key') {
+      const isKey = b.kind === 'key' || b.kind === 'combo';
+      const cap = h('button', { class: 'capture' }, isKey && b.value ? describe(b) : 'Click here, then press a key');
+      cap.addEventListener('focus', () => { if (!(isKey && b.value)) cap.textContent = 'Press a key…'; });
       cap.addEventListener('keydown', (e) => {
-        e.preventDefault();
+        e.preventDefault(); e.stopPropagation();
         const u = hidUsage(e.code);
         if (u == null || (u >= 224 && u <= 231)) return;      // wait for a non-modifier key
-        b.value = u;
-        b.mods = (e.ctrlKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
-        cap.textContent = describe({ kind: 'key', value: b.value, mods: b.mods });
-        save();
+        save({ kind: 'key', value: u, mods: (e.ctrlKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0) });
       });
-      detail.append(cap, h('p', { class: 'hint', style: 'margin:8px 0 0' }, 'Hold Ctrl, Shift, Alt or Win with the key for a shortcut.'));
-    } else if (b.kind === 'media') {
-      if (!MEDIA[b.value]) b.value = 205;
-      const s = h('select', {}, opts(MEDIA, b.value));
-      s.addEventListener('change', () => { b.value = Number(s.value); save(); });
-      detail.append(s);
-    } else if (b.kind === 'dpi') {
-      if (!DPI_ACTIONS[b.value]) b.value = 1;
-      const s = h('select', {}, opts(DPI_ACTIONS, b.value));
-      s.addEventListener('change', () => { b.value = Number(s.value); save(); });
-      detail.append(s);
-    } else if (b.kind === 'macro') {
-      if (!macros.length) { detail.append(h('p', { class: 'hint' }, 'Make a macro on the Macros page first.')); return; }
-      if (!macros.some((m) => m.slot === b.value)) b.value = macros[0].slot;
-      const s = h('select', {}, macros.map((m) => h('option', { value: m.slot, selected: m.slot === b.value }, m.name)));
-      const mode = h('select', {}, opts(MACRO_MODES, b.mode));
-      s.addEventListener('change', () => { b.value = Number(s.value); save(); });
-      mode.addEventListener('change', () => { b.mode = Number(mode.value); save(); });
-      detail.append(s, h('div', { style: 'margin-top:8px' }, mode));
+      body.append(cap, h('p', { class: 'hint', style: 'margin:10px 0 0' }, 'Hold Ctrl, Shift, Alt or Win together with the key to make a shortcut.'));
+    } else if (tab === 'macro') {
+      if (!macros.length) {
+        body.append(h('p', { class: 'hint' }, 'You have no macros yet.'),
+          h('button', { class: 'btn primary', onclick: () => { close(); ctx.openMacro = 'new'; ctx.go('macros'); } }, 'Make a macro'));
+      } else {
+        const isMac = b.kind === 'macro';
+        body.append(h('div', { class: 'sub' }, 'Macro'), tiles(...macros.map((m) =>
+          tile(m.name, isMac && b.value === m.slot, () => save({ kind: 'macro', value: m.slot, mode: isMac ? b.mode : 0 })))),
+        h('div', { class: 'sub', style: 'margin-top:14px' }, 'How it runs'), tiles(...Object.entries(MACRO_MODES).map(([v, n]) =>
+          tile(n, isMac && b.mode === Number(v), () => save({ kind: 'macro', value: isMac ? b.value : macros[0].slot, mode: Number(v) })))));
+      }
     }
   };
-  kind.addEventListener('change', () => {
-    b.kind = kind.value; b.mods = 0; b.mode = 0;
-    drawDetail();
-    if (['dpi', 'media', 'mouse', 'disabled'].includes(b.kind) || (b.kind === 'macro' && macros.length)) save();
-  });
-  drawDetail();
-  box.append(kind, detail);
-  return box;
+  const close = () => { back.remove(); document.removeEventListener('keydown', esc); onSaved?.(); };
+  const esc = (e) => { if (e.key === 'Escape') close(); };
+  const card = h('div', { class: 'card button-card', role: 'dialog', 'aria-label': BUTTON_LABELS[nm] || nm },
+    h('div', { class: 'row' }, h('h1', { class: 'grow', style: 'margin:0' }, BUTTON_LABELS[nm] || nm),
+      h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: () => close() }, '✕')),
+    now, tabs, body,
+    h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:18px' }, h('button', { class: 'btn primary', onclick: () => close() }, 'Done')));
+  const back = h('div', { class: 'modal-back', onclick: (e) => { if (e.target === back) close(); } }, card);
+  document.addEventListener('keydown', esc);
+  draw();
+  document.body.append(back);
 }
 
 function buttons(root, ctx) {
-  root.append(...header('Buttons', 'Click a button on the mouse to change what it does. Left click and scrolling stay fixed so the mouse always works.'));
+  root.append(...header('Buttons', 'Click a button on the mouse, or in the list, to change what it does. Left click and scrolling stay fixed so the mouse always works.'));
   const view = h('div', { class: 'mouse-view' });
-  const panel = h('div', { class: 'card', style: 'margin:0' });
+  const list = h('div', { class: 'list' });
   const names = ctx.state.buttons;
-  let sel = 2;
-  const drawPanel = () => {
-    const nm = names[sel];
-    panel.replaceChildren(h('h2', {}, BUTTON_LABELS[nm] || nm),
-      sel === 0 ? h('p', { class: 'hint' }, 'Left click can\'t be changed.') : bindingEditor(ctx, sel, () => { drawPanel(); mouse?.update?.(); }));
-    mouse?.select?.(sel);
-  };
   let mouse = null;
-  const choose = (i) => { sel = Number(i); drawPanel(); };
-  root.append(h('div', { class: 'mouse-wrap' }, view, panel));
-  ctx.api.macros().then((r) => { ctx.macros = r.macros || []; drawPanel(); });
+  const draw = () => {
+    list.replaceChildren(...Object.entries(names).map(([i, nm]) => h('div', { class: 'item', onclick: () => pick(i) },
+      h('span', { class: 'grow' }, BUTTON_LABELS[nm]),
+      h('span', { class: 'muted' }, Number(i) === 0 ? 'fixed' : describe(ctx.active().buttons[i], ctx.macros)))));
+    mouse?.update?.();
+  };
+  const pick = (i) => { if (Number(i) === 0) { toastFixed(); return; } openButtonCard(ctx, Number(i), draw); };
+  root.append(h('div', { class: 'mouse-wrap' }, view, h('div', { class: 'card', style: 'margin:0' }, list)));
+  ctx.macros = ctx.macros || [];
+  draw();
+  ctx.api.macros().then((r) => { ctx.macros = r.macros || []; draw(); });
   import('./mouse.js')
-    .then((m) => { mouse = m.mountMouse(view, { names, labels: BUTTON_LABELS, describe: (i) => describe(ctx.active().buttons[i], ctx.macros), onPick: choose, logoColor: ctx.active().lighting.colors[0] }); mouse.select(sel); })
-    .catch(() => {
-      const list = h('div', { class: 'list', style: 'padding:16px' });
-      Object.entries(names).forEach(([i, nm]) => list.append(h('div', { class: 'item', onclick: () => choose(i) }, h('span', { class: 'grow' }, BUTTON_LABELS[nm]),
-        h('span', { style: 'color:var(--muted)' }, Number(i) === 0 ? 'fixed' : describe(ctx.active().buttons[i], ctx.macros)))));
-      view.replaceChildren(list);
-    });
+    .then((m) => { mouse = m.mountMouse(view, { names, labels: BUTTON_LABELS, describe: (i) => describe(ctx.active().buttons[i], ctx.macros), onPick: pick }); })
+    .catch(() => {});
 }
+
+function toastFixed() { import('./toast.js').then((t) => t.toast('Left click can\'t be changed, so the mouse always works.')); }
 
 // -- Macros ----------------------------------------------------------------------
 function stepLabel([t, v]) {
@@ -416,20 +463,15 @@ function home(root, ctx) {
   const names = ctx.state.buttons;
   let sel = null, mouse = null;
 
-  // Buttons box: every button and what it does; pick one to change it here.
+  // Buttons box: every button and what it does; picking one opens its card.
   const list = h('div', { class: 'list tight' });
-  const editor = h('div', { class: 'inline-editor' });
   const drawButtons = () => {
-    list.replaceChildren(...Object.entries(names).map(([i, nm]) => h('div', {
-      class: 'item' + (Number(i) === sel ? ' on' : ''), onclick: () => pick(i) },
+    list.replaceChildren(...Object.entries(names).map(([i, nm]) => h('div', { class: 'item', onclick: () => pick(i) },
       h('span', { class: 'grow' }, BUTTON_LABELS[nm]),
       h('span', { class: 'muted' }, Number(i) === 0 ? 'fixed' : describe(ctx.active().buttons[i], ctx.macros)))));
-    editor.replaceChildren();
-    if (sel === 0) editor.append(h('p', { class: 'hint' }, 'Left click can\'t be changed.'));
-    else if (sel !== null) editor.append(bindingEditor(ctx, sel, () => drawButtons()));
-    mouse?.select?.(sel ?? -1);
+    mouse?.update?.();
   };
-  const pick = (i) => { sel = Number(i) === sel ? null : Number(i); drawButtons(); };
+  const pick = (i) => { if (Number(i) === 0) { toastFixed(); return; } openButtonCard(ctx, Number(i), drawButtons); };
 
   // Macros box: the list; opening one goes to the Macros tab.
   const mlist = h('div', { class: 'list tight' });
@@ -443,7 +485,7 @@ function home(root, ctx) {
   root.append(h('div', { class: 'home' },
     view,
     h('div', { class: 'col left' },
-      box(ctx, 'Buttons', 'buttons', list, editor),
+      box(ctx, 'Buttons', 'buttons', list),
       box(ctx, 'Macros', 'macros', mlist)),
     h('div', { class: 'col right' },
       box(ctx, 'DPI & polling', 'settings#dpi-levels', h('div', { class: 'sub' }, 'DPI'), dpiSlider(ctx), h('div', { class: 'sub' }, 'Polling rate'), ...pollingSlider(ctx)),

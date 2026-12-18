@@ -1,6 +1,7 @@
 // Main window shell: waits for the Python bridge, keeps the state, draws the top bar and routes between pages.
 import { PAGES, h, followDpi } from './pages.js';
 import { toast } from './toast.js';
+import { startEmbers } from './embers.js';
 
 const $ = (s) => document.querySelector(s);
 const PAGE_NAMES = { home: '', buttons: 'Buttons', macros: 'Macros', lighting: 'Lighting', settings: 'Settings' };
@@ -94,6 +95,7 @@ async function start(api) {
   pollStatus();
   setInterval(pollStatus, 3000);
   followDpi(ctx);
+  startEmbers();
 }
 
 if (window.pywebview?.api) start(window.pywebview.api);
