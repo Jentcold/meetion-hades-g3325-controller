@@ -75,6 +75,7 @@ def test_parse_current_dpi_reply():
     from hades.protocol import parse_current_dpi
     real = bytes.fromhex("8b05000000000000")                     # the real mouse's reply, 2026-12-18
     assert parse_current_dpi(real, active=7) == 5
+    assert parse_current_dpi(bytes.fromhex("8b01000000000000"), active=7) == 1   # lowest level
     assert parse_current_dpi(real, active=4) is None                 # outside this profile's levels
     assert parse_current_dpi(bytes.fromhex("0b05000000000000"), active=7) is None
     assert parse_current_dpi(bytes.fromhex("8b05000000000011"), active=7) is None  # unexpected trailing bytes

@@ -95,8 +95,8 @@ def dpi_cmds(levels: list[int], active: int) -> list[Packet]:
     return [_feature(0x11, active, 8), *_outputs(encode_dpi_table(levels, active))]
 
 
-# The real mouse answers 8B with `8b LL 00 00 00 00 00 00` (no checksum). Whether LL counts from
-# 1 (like SetCurrentDPI) or from 0 is confirmed by the owner's reading of the mouse; 1 until then.
+# The real mouse answers 8B with `8b LL 00 00 00 00 00 00` (no checksum); LL counts from 1
+# (confirmed: lowest DPI level answered 01).
 CURRENT_DPI_REPLY_BASE = 1
 
 

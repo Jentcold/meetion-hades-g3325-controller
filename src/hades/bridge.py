@@ -13,9 +13,9 @@ from .profiles import Lighting, Profile, State, Store, _to_json, new_id, profile
 from .protocol import MacroTooLong, colors_cmds, current_dpi_cmd, parse_current_dpi, dpi_byte, dpi_cmds, encode_dpi_table, report_rate_cmd
 from . import services
 
-# Asking the mouse which DPI level it is on (read 8B) stays off until one approved test on the
-# real mouse confirms the reply's layout (tools/probe.py read 8b).
-CURRENT_DPI_READ_VERIFIED = False
+# Asking the mouse which DPI level it is on (read 8B): confirmed on the real mouse 2026-12-18
+# (lowest level answers 1, fifth answers 5).
+CURRENT_DPI_READ_VERIFIED = True
 
 
 def _ok(**kw) -> dict:

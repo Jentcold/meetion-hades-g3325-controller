@@ -150,8 +150,6 @@ def _reading_api(tmp_path, reply, dry_run=False):
 
 
 def test_mouse_dpi_buttons_update_the_profile(tmp_path, monkeypatch):
-    import hades.bridge as b
-    monkeypatch.setattr(b, 'CURRENT_DPI_READ_VERIFIED', True)
     api, dev, store = _reading_api(tmp_path, 2)
     r = api.read_current_dpi()
     assert r == {'ok': True, 'level': 2, 'changed': True}
@@ -159,8 +157,9 @@ def test_mouse_dpi_buttons_update_the_profile(tmp_path, monkeypatch):
     assert store.load().get(store.load().active_id).dpi_current == 2
 
 
-def test_no_reading_in_test_mode_or_before_verified(tmp_path, monkeypatch):
+def test_no_reading_in_test_mode_or_when_switched_off(tmp_path, monkeypatch):
     import hades.bridge as b
+    monkeypatch.setattr(b, 'CURRENT_DPI_READ_VERIFIED', False)
     api, dev, _ = _reading_api(tmp_path, 2)
     assert api.read_current_dpi()['level'] is None and dev.reads == []
     monkeypatch.setattr(b, 'CURRENT_DPI_READ_VERIFIED', True)
