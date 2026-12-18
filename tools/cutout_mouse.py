@@ -10,7 +10,7 @@ def cutout(src: str, dst: str, tol: int = 38) -> None:
     w, h = im.size
     px = im.load()
     bg = bytearray(w * h)                     # 1 = background reachable from the border
-    q = deque((x, y) for x in range(w) for y in (0, h - 1)) + deque((x, y) for y in range(h) for x in (0, w - 1)) if False else deque()
+    q = deque()
     for x in range(w):
         q.append((x, 0)); q.append((x, h - 1))
     for y in range(h):
@@ -39,7 +39,7 @@ def cutout(src: str, dst: str, tol: int = 38) -> None:
     o = out.load()
     for y in range(h):
         for x in range(w):
-            al = a[x, y] if False else alpha.getpixel((x, y))
+            al = alpha.getpixel((x, y))
             if 0 < al < 255:
                 r, g, b = px[x, y]
                 f = al / 255
@@ -49,7 +49,12 @@ def cutout(src: str, dst: str, tol: int = 38) -> None:
                 o[x, y] = (r, g, b, al)
     out = out.crop(out.getchannel("A").getbbox())
     out = out.resize((out.width * 2, out.height * 2), Image.LANCZOS)
-    out.save(dst)
+    # sharpen the colour only (the low-res source is soft once doubled); keep the cut-out edge as is
+    rgb = out.convert("RGB").filter(ImageFilter.UnsharpMask(radius=2.2, percent=130, threshold=2))
+    rgb = rgb.filter(ImageFilter.UnsharpMask(radius=0.8, percent=60, threshold=1))
+    rgb.putalpha(out.getchannel("A"))
+    out = rgb
+    out.save(dst, optimize=True)
     print(dst, out.size)
 
 

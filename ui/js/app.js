@@ -61,9 +61,17 @@ async function pollStatus() {
   } catch { /* window closing */ }
 }
 
+function fitToWindow() {
+  const z = Math.max(0.72, Math.min(1, innerWidth / 1200, innerHeight / 740));
+  document.documentElement.style.zoom = z.toFixed(3);
+}
+addEventListener('resize', fitToWindow);
+fitToWindow();
+
 async function start(api) {
   ctx.api = api;
   await ctx.refresh(false);
+  $('#home-link').addEventListener('click', () => { setMenu(false); ctx.go('home'); });
   $('#menu-btn').addEventListener('click', (e) => { e.stopPropagation(); setPill(false); setMenu($('#menu').hidden); });
   document.querySelectorAll('#menu button[data-page]').forEach((b) =>
     b.addEventListener('click', () => { setMenu(false); ctx.go(b.dataset.page); }));

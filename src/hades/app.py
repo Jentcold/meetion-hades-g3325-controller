@@ -17,6 +17,7 @@ from .macros import MacroStore
 from .profiles import State, Store, default_state, import_vendor
 
 APP_NAME = "HadesControl"
+HOTKEY = "ctrl+alt+h"                  # opens/closes the tray panel from anywhere
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 VENDOR_SETTINGS = Path(r"C:\Program Files (x86)\MeeTionGaming\HadesG3325\modules\setting")
 log = logging.getLogger("hades")
@@ -92,6 +93,11 @@ def set_autostart(enabled: bool) -> None:
                 winreg.DeleteValue(k, APP_NAME)
             except FileNotFoundError:
                 pass
+
+
+def window_size(screen_w: int, screen_h: int) -> tuple[int, int]:
+    """Main window size: 1280x800, shrunk to fit smaller or scaled screens (taskbar included)."""
+    return min(1280, int(screen_w * 0.88)), min(800, int((screen_h - 48) * 0.92))
 
 
 def ui_dir() -> Path:
@@ -236,8 +242,9 @@ class App:
         return scr.width - 320 - 12, scr.height - 420 - 56
 
     def _create_main(self) -> None:
+        w, h = window_size(self.webview.screens[0].width, self.webview.screens[0].height)
         self.main = self.webview.create_window("Hades Control", self._url("main.html"), js_api=self.api,
-                                               width=1280, height=800, min_size=(1100, 680), frameless=True,
+                                               width=w, height=h, min_size=(min(1000, w), min(620, h)), frameless=True,
                                                easy_drag=False, background_color="#0b0b0d")
         self.main.events.closing += self._main_closing
 
@@ -284,6 +291,10 @@ class App:
         self.flyout.move(*self._flyout_pos())
         self.flyout.show()
         self._flyout_shown = True
+        try:
+            self.flyout.evaluate_js("window.hadesShown && window.hadesShown()")
+        except Exception:
+            pass
         self.refresh_windows()
 
     def hide_flyout(self) -> None:
@@ -303,6 +314,7 @@ class App:
         return pystray.Menu(
             pystray.MenuItem("Quick settings", lambda: self.toggle_flyout(), default=True, visible=False),
             pystray.MenuItem("Open Hades Control", lambda: self.open_main()),
+            pystray.MenuItem("Quick panel (Ctrl+Alt+H)", lambda: self.toggle_flyout()),
             pystray.MenuItem("Profile", profiles),
             pystray.MenuItem("Pause automatic profiles", lambda: self._toggle_pause(), checked=lambda _i: self.api.paused),
             pystray.Menu.SEPARATOR,
@@ -338,6 +350,8 @@ class App:
         self.icon.run_detached()
         self.presence.start()
         self.watcher.start()
+        from . import hotkey
+        hotkey.start(HOTKEY, self.toggle_flyout, log.warning)
         if self.open_at_start:
             self._start_ui("main")
         self._ui_needed.wait()                           # the tray runs on its own; wait until a window is wanted

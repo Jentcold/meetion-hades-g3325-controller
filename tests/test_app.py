@@ -94,3 +94,10 @@ def test_window_buttons_reach_the_app(tmp_path):
     for f in (api.win_minimize, api.win_toggle_maximize, api.win_close, api.hide_flyout):
         assert f()['ok']
     assert calls == ['min', 'max', 'close', 'hide']
+
+
+def test_window_size_fits_screen():
+    from hades.app import window_size
+    assert window_size(1920, 1080) == (1280, 800)
+    assert window_size(1536, 864) == (1280, 750)      # 1080p at 125 % scaling
+    assert window_size(1280, 720) == (1126, 618)

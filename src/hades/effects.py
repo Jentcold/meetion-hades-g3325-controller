@@ -1,4 +1,4 @@
-"""Lighting effects: app-level mode -> wire command 0x0D (effect, opt1, opt2).
+"""Lighting effects: app-level mode -> wire command 0x0D (effect, opt1, opt2). Names from the vendor English.ini.
 
 Seeded from the vendor app's "colourful" mapping (FUN_0040c760): opt1 carries brightness,
 opt2 carries speed. Names for modes 4-10 and the DPI-colour behaviour are filled in from
@@ -32,13 +32,13 @@ DEFAULT_EFFECTS: EffectTable = [
     Effect("Breath", 3, True, False, _S, []),
     Effect("Neon", 4, True, False, _S, []),
     Effect("Off", 0, False, False),
-    Effect("Effect 4", 2, False, True, [], BRIGHT),
-    Effect("Effect 5", 5, True, True, [10, 7, 5, 3, 1], BRIGHT),
-    Effect("Effect 6", 6, False, False),
-    Effect("Effect 7", 7, False, True, [], BRIGHT),
-    Effect("Effect 8", 8, True, True, [0x14, 0x11, 0x0F, 0x0D, 0x0B], BRIGHT),
-    Effect("Effect 9", 9, True, True, [0x0F, 0x0D, 0x0A, 0x07, 0x05], BRIGHT),
-    Effect("Effect 10", 10, True, True, [0x1E, 0x1B, 0x18, 0x16, 0x14], BRIGHT),
+    Effect("Twinkling", 2, False, True, [], BRIGHT),
+    Effect("Wave", 5, True, True, [10, 7, 5, 3, 1], BRIGHT),
+    Effect("Gliding", 6, False, False),
+    Effect("Finger moving", 7, False, True, [], BRIGHT),
+    Effect("Vertical flipping", 8, True, True, [0x14, 0x11, 0x0F, 0x0D, 0x0B], BRIGHT),
+    Effect("Yo-yo", 9, True, True, [0x0F, 0x0D, 0x0A, 0x07, 0x05], BRIGHT),
+    Effect("Spotlight", 10, True, True, [0x1E, 0x1B, 0x18, 0x16, 0x14], BRIGHT),
 ]
 
 

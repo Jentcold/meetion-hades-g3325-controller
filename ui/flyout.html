@@ -44,7 +44,12 @@ async function refresh() { st = await api.get_state(); draw(); }
 async function start(a) {
   api = a;
   $('#open').addEventListener('click', () => api.open_main());
-  window.addEventListener('blur', () => api.hide_flyout());
+  // Close when you click elsewhere, but only after the panel has really had focus:
+  // right after opening from the tray it can lose focus before you ever touch it.
+  let shownAt = Date.now(), hadFocus = document.hasFocus();
+  window.hadesShown = () => { shownAt = Date.now(); hadFocus = document.hasFocus(); };
+  window.addEventListener('focus', () => { hadFocus = true; });
+  window.addEventListener('blur', () => { if (hadFocus && Date.now() - shownAt > 400) api.hide_flyout(); hadFocus = false; });
   window.hadesRefresh = refresh;
   const status = async () => { try { const s = await api.device_status(); $('#dot').className = 'dot ' + (s.present ? 'ok' : 'warn'); } catch {} };
   await refresh(); status(); setInterval(status, 3000);
