@@ -178,3 +178,15 @@ def test_deleting_a_macro_switches_off_buttons_that_used_it(tmp_path):
     assert st.get(st.active_id).buttons[3].kind == 'disabled'
     assert [k for k, _ in dev.submits] == ['matrix']         # the mouse gets the updated buttons
     assert api.macros()['macros'] == []
+
+
+def test_light_timing_is_measured_saved_and_scaled(tmp_path):
+    from hades.bridge import Api
+    ps = import_vendor(VENDOR)
+    store = Store(tmp_path / 'profiles.json'); store.save(State(ps, ps[0].id, ps[0].id))
+    path = tmp_path / 'light_timing.json'
+    api = Api(store, FakeDevice(), MacroStore(tmp_path / 'm.json'), debounce_s=0, timing_path=path)
+    assert api.set_light_timing(1, 2, [1.0, 1.1, 0.9, 1.0, 5.0])['seconds'] == 1.0   # median ignores a missed tap
+    assert not api.set_light_timing(1, 2, [1.0])['ok']                               # needs a few taps
+    again = Api(store, FakeDevice(), MacroStore(tmp_path / 'm.json'), debounce_s=0, timing_path=path)
+    assert again.get_state()['light_timing'] == {'1': {'speed': 2, 'seconds': 1.0}}

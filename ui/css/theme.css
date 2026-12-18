@@ -225,3 +225,9 @@ label.tile input { padding: 2px 6px; background: rgba(0, 0, 0, .3); border: 1px 
 .item.pick { all: unset; display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 8px; background: var(--panel-2); border: 1px solid transparent; cursor: pointer; }
 .item.pick:hover, .item.pick:focus-visible { border-color: var(--accent); }
 .button-card input[type=text] { padding: 8px 12px; border-radius: 8px; background: rgba(0, 0, 0, .3); border: 1px solid var(--line-strong); }
+
+.tap-pad { all: unset; display: block; width: 100%; box-sizing: border-box; padding: 46px 20px; text-align: center; border-radius: 12px; cursor: pointer;
+  border: 1px dashed var(--line-strong); background: rgba(var(--glow, 232,70,44), .10); color: var(--text); }
+.tap-pad:active { background: rgba(var(--glow, 232,70,44), .28); }
+.tap-pad:focus-visible { outline: 2px solid var(--accent); }
+.tap-count { margin-top: 10px; text-align: center; color: var(--muted); }

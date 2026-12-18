@@ -24,7 +24,7 @@ export const ctx = {
 };
 
 // The background glow and embers follow the saved lighting of the active profile.
-const syncGlow = () => { if (ctx.state) setGlow(ctx.active().lighting, ctx.state.effects, ctx.state.color_slots); };
+const syncGlow = () => { if (ctx.state) setGlow(ctx.active().lighting, ctx.state.effects, ctx.state.color_slots, ctx.state.light_timing); };
 
 function render() {
   document.querySelectorAll('#menu button[data-page]').forEach((b) => b.classList.toggle('on', b.dataset.page === ctx.page));

@@ -3,15 +3,21 @@
 // Cheap: one canvas, ~60 dots, 30 fps, paused while the window is hidden; still for reduced motion.
 const glow = { mode: 'colors', list: [[232, 70, 44]], cur: [232, 70, 44], idx: 0, held: 0, hold: 4, hue: 24 };
 const OFF = [70, 70, 78];
-// Seconds per colour (and rainbow degrees per second) for effect speed 0 (slowest) .. 4 (fastest).
-// An estimate: the app can't see the mouse's own timing, so it keeps pace rather than lockstep.
-const HOLD_BY_SPEED = [4, 3, 2.2, 1.5, 1];
+// Seconds per colour. The mouse can't report its lights, so the owner measures one speed of an effect
+// by tapping (Lighting page); the effect's speed byte scales it to the other speeds. Unmeasured
+// effects use a rough guess of 0.12 s per unit of the speed byte.
+export function holdSeconds(effect, speed, measured) {
+  const v = effect?.speed_values || [];
+  const at = (s) => v[Math.max(0, Math.min(s, v.length - 1))] || 1;
+  if (measured && v.length) return measured.seconds * at(speed) / at(measured.speed);
+  return v.length ? at(speed) * 0.12 : 2;
+}
 
 // lighting: the active profile's saved lighting; effects: the effect table from the app state
-export function setGlow(lighting, effects, slots = [0, 1, 2, 3, 4, 5, 6, 7]) {
+export function setGlow(lighting, effects, slots = [0, 1, 2, 3, 4, 5, 6, 7], timing = {}) {
   const e = effects?.[lighting?.effect];
-  const sp = e?.uses_speed ? Math.max(0, Math.min(4, lighting.speed ?? 2)) : 1;
-  glow.hold = HOLD_BY_SPEED[sp]; glow.hue = 360 / (HOLD_BY_SPEED[sp] * 8);
+  const hold = Math.max(0.08, holdSeconds(e, lighting?.speed ?? 2, timing?.[String(lighting?.effect)]));
+  glow.hold = hold; glow.hue = 360 / (hold * 8);
   if (!e || /^off$/i.test(e.name)) { glow.mode = 'off'; return; }
   if (!e.uses_colors) { glow.mode = 'rainbow'; return; }   // effects with the mouse's built-in colours
   const cols = lighting.same_color ? [lighting.colors[0]] : slots.map((i) => lighting.colors[i]);

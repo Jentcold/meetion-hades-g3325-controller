@@ -177,7 +177,7 @@ class App:
                           on_pause=lambda p: (self.watcher.set_paused(p), self._update_menu()),
                           settings=self.settings.data, on_setting=self._on_setting,
                           status=lambda: {"present": self._present, "dry_run": self.device.dry_run},
-                          on_open_main=self.open_main)
+                          on_open_main=self.open_main, timing_path=self.dir / "light_timing.json")
         self.api.attach(self)
         if not (self.dir / "profiles.json").exists():
             store.save(self.api._st)                       # keep the first-run import

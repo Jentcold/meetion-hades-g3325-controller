@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import copy
+import json
+import os
 import threading
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any, Callable
 
 from .bindings import BUTTONS, Binding, editable, matrix_cmds
@@ -32,7 +35,7 @@ class Api:
                  on_pause: Callable[[bool], None] = lambda p: None, on_change: Callable[[], None] = lambda: None,
                  settings: dict | None = None, on_setting: Callable[[str, Any], None] = lambda k, v: None,
                  status: Callable[[], dict] = lambda: {"present": False, "dry_run": False},
-                 on_open_main: Callable[[], None] = lambda: None):
+                 on_open_main: Callable[[], None] = lambda: None, timing_path=None):
         self._store, self._dev, self._mstore, self._effects = store, device, macro_store, effects
         self._debounce_s = debounce_s
         self._on_manual_select, self._on_pause, self._on_change = on_manual_select, on_pause, on_change
@@ -42,6 +45,14 @@ class Api:
         self.paused = False
         self._settings = settings if settings is not None else {"autostart": False, "dry_run": False}
         self._on_setting, self._status, self._on_open_main = on_setting, status, on_open_main
+        # How long the real mouse shows each colour, measured by the owner (effect -> one speed + seconds).
+        self._timing_path = Path(timing_path) if timing_path else None
+        self._timing: dict[str, dict] = {}
+        if self._timing_path:
+            try:
+                self._timing = json.loads(self._timing_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                self._timing = {}
 
     # -- helpers -----------------------------------------------------------
     def _active(self) -> Profile:
@@ -74,6 +85,7 @@ class Api:
             d = _to_json(self._st)
             d["effects"] = [asdict(e) for e in self._effects]
             d["color_slots"] = list(COLOR_SLOTS)
+            d["light_timing"] = copy.deepcopy(self._timing)
             d["buttons"] = {str(k): v for k, v in BUTTONS.items()}
             d["paused"] = self.paused
             d["settings"] = dict(self._settings)
@@ -180,6 +192,19 @@ class Api:
             self._save()
             self._submit("dpi-current", [current_dpi_cmd(level)])
             return _ok()
+
+    def set_light_timing(self, effect: int, speed: int, gaps: list[float]) -> dict:
+        """Save the measured time per colour for one effect at one speed (median of the tapped gaps)."""
+        gaps = sorted(float(g) for g in gaps if 0.05 <= float(g) <= 30)
+        if len(gaps) < 3:
+            return _err("Tap at least 4 colour changes")
+        seconds = round(gaps[len(gaps) // 2], 3)
+        self._timing[str(int(effect))] = {"speed": int(speed), "seconds": seconds}
+        if self._timing_path:
+            tmp = self._timing_path.with_name(self._timing_path.name + ".tmp")
+            tmp.write_text(json.dumps(self._timing, indent=1), encoding="utf-8")
+            os.replace(tmp, self._timing_path)
+        return _ok(seconds=seconds)
 
     def read_current_dpi(self) -> dict:
         """Follow the mouse's own DPI buttons: ask the mouse which level it is on (read only)."""
