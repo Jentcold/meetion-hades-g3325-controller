@@ -69,3 +69,12 @@ def test_current_dpi_cmd():
         current_dpi_cmd(0)
     with pytest.raises(ValueError):
         current_dpi_cmd(9)
+
+
+def test_parse_current_dpi_reply():
+    from hades.protocol import build, parse_current_dpi
+    assert parse_current_dpi(build(0x8B, 3), active=5) == 3
+    assert parse_current_dpi(build(0x8B, 6), active=5) is None      # outside this profile's levels
+    assert parse_current_dpi(build(0x0B, 3), active=5) is None      # not a GetCurrentDPI reply
+    bad = bytearray(build(0x8B, 3)); bad[7] ^= 1
+    assert parse_current_dpi(bytes(bad), active=5) is None           # bad checksum

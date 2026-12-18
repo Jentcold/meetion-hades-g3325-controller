@@ -8,6 +8,7 @@ import logging.handlers
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -190,6 +191,8 @@ class App:
         self.main = None
         self.flyout = None
         self._flyout_shown = False
+        self._flyout_shown_at = 0.0
+        self._flyout_hidden_at = None
         self._maximized = False
         self.icon = None
         self.quitting = False
@@ -285,16 +288,16 @@ class App:
     def toggle_flyout(self) -> None:
         if self._start_ui("flyout") or self.flyout is None:
             return
+        from .clickaway import reopen_blocked
         if self._flyout_shown:
             self.hide_flyout()
             return
+        if reopen_blocked(time.monotonic(), self._flyout_hidden_at):
+            return                                       # this tray click already closed it
         self.flyout.move(*self._flyout_pos())
+        self._flyout_shown_at = time.monotonic()
         self.flyout.show()
         self._flyout_shown = True
-        try:
-            self.flyout.evaluate_js("window.hadesShown && window.hadesShown()")
-        except Exception:
-            pass
         self.refresh_windows()
 
     def hide_flyout(self) -> None:
@@ -303,6 +306,10 @@ class App:
             self._flyout_shown = False
             if self.main is not None:
                 self.refresh_windows()
+
+    def _click_away(self) -> None:
+        self._flyout_hidden_at = time.monotonic()
+        self.hide_flyout()
 
     # tray
     def _menu(self):
@@ -352,6 +359,8 @@ class App:
         self.watcher.start()
         from . import hotkey
         hotkey.start(HOTKEY, self.toggle_flyout, log.warning)
+        from . import clickaway
+        clickaway.watch(lambda: self._flyout_shown, lambda: self._flyout_shown_at, self._click_away)
         if self.open_at_start:
             self._start_ui("main")
         self._ui_needed.wait()                           # the tray runs on its own; wait until a window is wanted
@@ -365,6 +374,7 @@ class App:
                                             hidden=self._want != "flyout", on_top=True, resizable=False,
                                             background_color="#0f1012")
         self._flyout_shown = self._want == "flyout"
+        self._flyout_shown_at = time.monotonic()
         if self._want == "main":
             self._create_main()
         webview.start(gui="edgechromium", private_mode=True, http_server=True)

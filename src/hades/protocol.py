@@ -95,6 +95,14 @@ def dpi_cmds(levels: list[int], active: int) -> list[Packet]:
     return [_feature(0x11, active, 8), *_outputs(encode_dpi_table(levels, active))]
 
 
+def parse_current_dpi(plain: bytes, active: int) -> int | None:
+    """The level (1..active) in a GetCurrentDPI (8B) reply, or None if the reply doesn't look right.
+    UNVERIFIED on the real mouse: assumes the reply mirrors SetCurrentDPI (0B), level in byte 1."""
+    if len(plain) != 8 or plain[0] != 0x8B or checksum(plain) != plain[7]:
+        return None
+    return plain[1] if 1 <= plain[1] <= active else None
+
+
 def current_dpi_cmd(level: int) -> Packet:
     """Switch the mouse to DPI level 1..8 (vendor SetCurrentDPI, FUN_00405730; 1-based as in the QML)."""
     if not 1 <= level <= 8:

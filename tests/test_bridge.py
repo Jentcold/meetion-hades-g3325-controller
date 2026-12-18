@@ -127,3 +127,43 @@ def test_profile_packets_select_current_level(tmp_path):
     p = store.load().profiles[0]
     cmds = [descramble(d)[:2] for k, d in profile_packets(p, DEFAULT_EFFECTS) if k == 'feature']
     assert bytes([0x0B, 4]) in cmds
+
+
+class ReadingDevice(FakeDevice):
+    dry_run = False
+
+    def __init__(self, reply):
+        super().__init__()
+        self.reply, self.reads = reply, []
+
+    def read(self, cmd):
+        self.reads.append(cmd)
+        return self.reply
+
+
+def _reading_api(tmp_path, reply, dry_run=False):
+    from hades.protocol import build
+    api, _, store = make(tmp_path)
+    dev = ReadingDevice(build(0x8B, reply))
+    dev.dry_run = dry_run
+    api._dev = dev
+    return api, dev, store
+
+
+def test_mouse_dpi_buttons_update_the_profile(tmp_path, monkeypatch):
+    import hades.bridge as b
+    monkeypatch.setattr(b, 'CURRENT_DPI_READ_VERIFIED', True)
+    api, dev, store = _reading_api(tmp_path, 2)
+    r = api.read_current_dpi()
+    assert r == {'ok': True, 'level': 2, 'changed': True}
+    assert dev.reads == [0x8B] and dev.submits == []                 # reads only, never writes back
+    assert store.load().get(store.load().active_id).dpi_current == 2
+
+
+def test_no_reading_in_test_mode_or_before_verified(tmp_path, monkeypatch):
+    import hades.bridge as b
+    api, dev, _ = _reading_api(tmp_path, 2)
+    assert api.read_current_dpi()['level'] is None and dev.reads == []
+    monkeypatch.setattr(b, 'CURRENT_DPI_READ_VERIFIED', True)
+    api, dev, _ = _reading_api(tmp_path, 2, dry_run=True)
+    assert api.read_current_dpi()['level'] is None and dev.reads == []

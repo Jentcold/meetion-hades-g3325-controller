@@ -23,11 +23,12 @@
 <p class="hint" id="setup" style="display:none;margin:0">Open Hades Control once to confirm before it changes your mouse.</p>
 <button class="btn primary" id="open">Open Hades Control</button>
 <script type="module">
-import { h, dpiSlider, pollingSlider } from './js/pages.js';
+import { h, dpiSlider, pollingSlider, followDpi } from './js/pages.js';
 const $ = (s) => document.querySelector(s);
 let api, st;
 const ctx = {
   get state() { return st; },
+  get api() { return api; },
   active() { return st.profiles.find((p) => p.id === st.active_id) || st.profiles[0]; },
   call: async (name, ...args) => { const r = await api[name](...args); await refresh(); return r; },
 };
@@ -44,15 +45,12 @@ async function refresh() { st = await api.get_state(); draw(); }
 async function start(a) {
   api = a;
   $('#open').addEventListener('click', () => api.open_main());
-  // Close when you click elsewhere, but only after the panel has really had focus:
-  // right after opening from the tray it can lose focus before you ever touch it.
-  let shownAt = Date.now(), hadFocus = document.hasFocus();
-  window.hadesShown = () => { shownAt = Date.now(); hadFocus = document.hasFocus(); };
-  window.addEventListener('focus', () => { hadFocus = true; });
-  window.addEventListener('blur', () => { if (hadFocus && Date.now() - shownAt > 400) api.hide_flyout(); hadFocus = false; });
+  // Clicking outside is handled by the app itself (window focus is unreliable for tray panels).
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') api.hide_flyout(); });
   window.hadesRefresh = refresh;
   const status = async () => { try { const s = await api.device_status(); $('#dot').className = 'dot ' + (s.present ? 'ok' : 'warn'); } catch {} };
   await refresh(); status(); setInterval(status, 3000);
+  followDpi(ctx);
 }
 if (window.pywebview?.api) start(window.pywebview.api);
 else window.addEventListener('pywebviewready', () => start(window.pywebview.api));

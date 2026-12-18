@@ -10,8 +10,12 @@ from .bindings import BUTTONS, Binding, editable, matrix_cmds
 from .effects import DEFAULT_EFFECTS, EffectTable, effect_packet
 from .macros import Macro, MacroStore, upload_packets
 from .profiles import Lighting, Profile, State, Store, _to_json, new_id, profile_packets
-from .protocol import MacroTooLong, colors_cmds, current_dpi_cmd, dpi_byte, dpi_cmds, encode_dpi_table, report_rate_cmd
+from .protocol import MacroTooLong, colors_cmds, current_dpi_cmd, parse_current_dpi, dpi_byte, dpi_cmds, encode_dpi_table, report_rate_cmd
 from . import services
+
+# Asking the mouse which DPI level it is on (read 8B) stays off until one approved test on the
+# real mouse confirms the reply's layout (tools/probe.py read 8b).
+CURRENT_DPI_READ_VERIFIED = False
 
 
 def _ok(**kw) -> dict:
@@ -176,6 +180,26 @@ class Api:
             self._save()
             self._submit("dpi-current", [current_dpi_cmd(level)])
             return _ok()
+
+    def read_current_dpi(self) -> dict:
+        """Follow the mouse's own DPI buttons: ask the mouse which level it is on (read only)."""
+        if not CURRENT_DPI_READ_VERIFIED or getattr(self._dev, "dry_run", True):
+            return _ok(level=None, changed=False)
+        with self._lock:
+            active = self._active().dpi_active
+        try:
+            level = parse_current_dpi(self._dev.read(0x8B), active)
+        except Exception:
+            return _ok(level=None, changed=False)
+        if level is None:
+            return _ok(level=None, changed=False)
+        with self._lock:
+            p = self._active()
+            changed = p.dpi_current != level
+            if changed:
+                p.dpi_current = level
+                self._save()
+        return _ok(level=level, changed=changed)
 
     def set_polling(self, hz: int) -> dict:
         with self._lock:

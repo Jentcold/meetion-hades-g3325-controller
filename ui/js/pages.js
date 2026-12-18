@@ -116,28 +116,21 @@ function lightingControls(ctx, compact = false) {
     h('div', { class: 'row', style: compact ? '' : 'margin-top:16px' }, h('span', { style: lw }, 'Speed'), speed),
     h('div', { class: 'row' }, h('span', { style: lw }, 'Brightness'), bright)];
 
-  const sw = h('div', { class: 'swatches' + (compact ? ' small' : '') });
-  const same = h('input', { type: 'checkbox', checked: lt.same_color });
-  const drawSwatches = () => {
-    sw.replaceChildren();
-    lt.colors.forEach((c, i) => {
-      const inp = h('input', { type: 'color', value: hex(c), disabled: lt.same_color && i > 0, title: `DPI level ${i + 1}` });
-      inp.addEventListener('input', () => { lt.colors[i] = rgb(inp.value); if (lt.same_color) lt.colors = lt.colors.map(() => rgb(inp.value)); });
-      inp.addEventListener('change', () => { drawSwatches(); send(); });
-      sw.append(h('div', { class: 'swatch' }, inp, compact ? null : (lt.same_color && i === 0 ? 'All levels' : `Level ${i + 1}`)));
-    });
-  };
-  same.addEventListener('change', () => { lt.same_color = same.checked; drawSwatches(); send(); });
-  drawSwatches();
+  // One colour for the whole mouse: the mouse keeps 8 colour slots (one per DPI level), but you
+  // want your effect to look the same on every level, so the same colour goes into all 8.
+  lt.same_color = true;
+  const colour = h('input', { type: 'color', value: hex(lt.colors[0]), 'aria-label': 'Lighting colour' });
+  colour.addEventListener('input', () => { lt.colors = lt.colors.map(() => rgb(colour.value)); });
+  colour.addEventListener('change', () => { lt.same_color = true; send(); });
   sync();
-  const colours = [sw, h('label', { class: 'check', style: 'margin-top:12px' }, same, 'Same colour on every DPI level')];
+  const colours = [h('div', { class: 'swatches' + (compact ? ' small' : '') }, h('div', { class: 'swatch' }, colour, compact ? null : 'Colour'))];
   return { effect, colours };
 }
 
 function lighting(root, ctx) {
-  root.append(...header('Lighting', 'The logo shows one colour per DPI level, so you can tell which level you are on.'));
+  root.append(...header('Lighting', 'The effect and colour stay the same whatever DPI level you are on.'));
   const c = lightingControls(ctx);
-  root.append(h('div', { class: 'card' }, h('h2', {}, 'Effect'), ...c.effect), h('div', { class: 'card' }, h('h2', {}, 'Colours'), ...c.colours));
+  root.append(h('div', { class: 'card' }, h('h2', {}, 'Effect'), ...c.effect), h('div', { class: 'card' }, h('h2', {}, 'Colour'), ...c.colours));
 }
 
 // -- DPI & polling ---------------------------------------------------------------
@@ -152,8 +145,29 @@ export function dpiSlider(ctx, onLevel) {
   const show = () => { range.value = lv[cur - 1]; label.textContent = `${lv[cur - 1]} DPI`; fill(range); };
   range.addEventListener('input', () => { cur = nearest(Number(range.value)); show(); });
   range.addEventListener('change', () => { show(); ctx.call('set_current_dpi', cur); onLevel?.(cur); });
+  // The mouse's own DPI buttons: followDpi() announces the level the mouse reports.
+  const follow = (e) => {
+    if (!range.isConnected) { window.removeEventListener('hades-dpi', follow); return; }
+    if (document.activeElement === range) return;            // don't fight a drag in progress
+    cur = Math.max(1, Math.min(e.detail, lv.length)); show();
+  };
+  window.addEventListener('hades-dpi', follow);
   show();
   return h('div', { class: 'row' }, range, label);
+}
+
+// Ask the mouse every 0.7 s which DPI level it is on (only while the window is visible),
+// so the slider moves when you press the DPI buttons on the mouse.
+export function followDpi(ctx) {
+  setInterval(async () => {
+    if (document.hidden || !ctx.state) return;
+    try {
+      const r = await ctx.api.read_current_dpi();
+      if (!r?.changed) return;
+      ctx.active().dpi_current = r.level;
+      window.dispatchEvent(new CustomEvent('hades-dpi', { detail: r.level }));
+    } catch { /* mouse unplugged: the status dot already says so */ }
+  }, 700);
 }
 
 export function pollingSlider(ctx) {

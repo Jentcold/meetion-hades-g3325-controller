@@ -1,5 +1,5 @@
 // Main window shell: waits for the Python bridge, keeps the state, draws the top bar and routes between pages.
-import { PAGES, h } from './pages.js';
+import { PAGES, h, followDpi } from './pages.js';
 import { toast } from './toast.js';
 
 const $ = (s) => document.querySelector(s);
@@ -93,6 +93,7 @@ async function start(api) {
   render();
   pollStatus();
   setInterval(pollStatus, 3000);
+  followDpi(ctx);
 }
 
 if (window.pywebview?.api) start(window.pywebview.api);
