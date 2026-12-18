@@ -1,0 +1,50 @@
+"""Lighting effects: app-level mode -> wire command 0x0D (effect, opt1, opt2).
+
+Seeded from the vendor app's "colourful" mapping (FUN_0040c760): opt1 carries brightness,
+opt2 carries speed. Names for modes 4-10 and the DPI-colour behaviour are filled in from
+live tests with the owner (plan Task 9).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from .protocol import Packet, effect_cmd
+
+BRIGHT = [0x40, 0x80, 0xC0, 0xFF]   # brightness levels 1..4
+
+
+@dataclass(frozen=True)
+class Effect:
+    name: str
+    effect: int
+    uses_speed: bool
+    uses_brightness: bool
+    speed_values: list[int] = field(default_factory=list)       # index = speed 0..4 (fast..slow as in vendor UI)
+    brightness_values: list[int] = field(default_factory=list)  # index = brightness 1..4 minus 1
+    dpi_color_override: bool = False
+
+
+EffectTable = list[Effect]
+
+_S = [0x0A, 0x07, 0x05, 0x03, 0x01]
+DEFAULT_EFFECTS: EffectTable = [
+    Effect("Static", 1, False, True, [], BRIGHT),
+    Effect("Breath", 3, True, False, _S, []),
+    Effect("Neon", 4, True, False, _S, []),
+    Effect("Off", 0, False, False),
+    Effect("Effect 4", 2, False, True, [], BRIGHT),
+    Effect("Effect 5", 5, True, True, [10, 7, 5, 3, 1], BRIGHT),
+    Effect("Effect 6", 6, False, False),
+    Effect("Effect 7", 7, False, True, [], BRIGHT),
+    Effect("Effect 8", 8, True, True, [0x14, 0x11, 0x0F, 0x0D, 0x0B], BRIGHT),
+    Effect("Effect 9", 9, True, True, [0x0F, 0x0D, 0x0A, 0x07, 0x05], BRIGHT),
+    Effect("Effect 10", 10, True, True, [0x1E, 0x1B, 0x18, 0x16, 0x14], BRIGHT),
+]
+
+
+def effect_packet(table: EffectTable, mode: int, speed: int, brightness: int) -> Packet:
+    """mode = index into table; speed 0..4; brightness 1..4 (out-of-range values are clamped)."""
+    e = table[max(0, min(mode, len(table) - 1))]
+    o1 = e.brightness_values[max(0, min(brightness - 1, len(e.brightness_values) - 1))] if e.uses_brightness else 0
+    o2 = e.speed_values[max(0, min(speed, len(e.speed_values) - 1))] if e.uses_speed else 0
+    return effect_cmd(e.effect, o1, o2)
