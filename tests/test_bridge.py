@@ -1,0 +1,88 @@
+from pathlib import Path
+
+from hades.bridge import Api
+from hades.macros import MacroStore
+from hades.profiles import Store, import_vendor, State
+from hades.protocol import descramble
+
+VENDOR = Path(__file__).parent / 'fixtures' / 'vendor'
+
+
+class FakeDevice:
+    def __init__(self):
+        self.submits = []
+
+    def submit(self, key, packets):
+        self.submits.append((key, packets))
+
+
+def make(tmp_path):
+    ps = import_vendor(VENDOR)
+    st = State(ps, ps[0].id, ps[0].id)
+    store = Store(tmp_path / 'profiles.json')
+    store.save(st)
+    dev = FakeDevice()
+    api = Api(store, dev, MacroStore(tmp_path / 'macros.json'), debounce_s=0)
+    return api, dev, store
+
+
+def test_set_dpi_submits_latest(tmp_path):
+    api, dev, store = make(tmp_path)
+    for top in (800, 900, 1000):
+        assert api.set_dpi([top, 1600, 2400], 3)['ok']
+    assert [k for k, _ in dev.submits] == ['dpi'] * 3
+    out = dev.submits[-1][1][1][1]
+    assert out[:3] == bytes([9, 15, 23])
+    assert store.load().profiles[0].dpi_levels[:3] == [1000, 1600, 2400]
+
+
+def test_set_dpi_invalid(tmp_path):
+    api, dev, _ = make(tmp_path)
+    r = api.set_dpi([5100], 1)
+    assert not r['ok'] and dev.submits == []
+
+
+def test_binding_locked_refused(tmp_path):
+    api, dev, _ = make(tmp_path)
+    assert not api.set_binding(0, {'kind': 'disabled'})['ok']
+    assert not api.set_binding(14, {'kind': 'disabled'})['ok']
+    assert api.set_binding(2, {'kind': 'dpi', 'value': 3})['ok']
+    assert dev.submits[-1][0] == 'matrix'
+
+
+def test_delete_normal_refused(tmp_path):
+    api, _, _ = make(tmp_path)
+    normal = api.get_state()['normal_id']
+    assert not api.delete_profile(normal)['ok']
+
+
+def test_snap_values_validated(tmp_path):
+    api, _, store = make(tmp_path)
+    assert not api.set_snap_values([400, 5100])['ok']
+    assert api.set_snap_values([1600, 400, 400, 800])['ok']
+    assert store.load().snap_values == [400, 800, 1600]
+
+
+def test_select_profile_applies_and_persists(tmp_path):
+    api, dev, store = make(tmp_path)
+    pid = api.get_state()['profiles'][2]['id']
+    assert api.select_profile(pid)['ok']
+    assert store.load().active_id == pid
+    key, packets = dev.submits[-1]
+    assert key == 'profile' and descramble(packets[0][1])[0] == 0x01
+
+
+def test_games_are_exclusive(tmp_path):
+    api, _, store = make(tmp_path)
+    ids = [p['id'] for p in api.get_state()['profiles']]
+    api.set_games(ids[1], ['Valorant.exe'])
+    api.set_games(ids[2], ['valorant.exe'])
+    st = store.load()
+    assert st.get(ids[1]).games == [] and st.get(ids[2]).games == ['valorant.exe']
+
+
+def test_save_macro_assigns_slot_and_uploads(tmp_path):
+    api, dev, _ = make(tmp_path)
+    r = api.save_macro({'name': 'AB', 'steps': [[1, 4], [2, 4]], 'repeat': 1})
+    assert r['ok'] and r['slot'] == 1 and dev.submits[-1][0] == 'macro-1'
+    assert not api.save_macro({'name': 'long', 'steps': [[1, 4], [2, 4]] * 40, 'repeat': 1})['ok']

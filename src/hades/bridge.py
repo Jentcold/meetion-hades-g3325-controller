@@ -1,0 +1,265 @@
+"""Api: the one object the UI (JavaScript, via pywebview) talks to. Every method returns a JSON-friendly dict."""
+from __future__ import annotations
+
+import copy
+import threading
+from dataclasses import asdict
+from typing import Any, Callable
+
+from .bindings import BUTTONS, Binding, editable, matrix_cmds
+from .effects import DEFAULT_EFFECTS, EffectTable, effect_packet
+from .macros import Macro, MacroStore, upload_packets
+from .profiles import Lighting, Profile, State, Store, _to_json, new_id, profile_packets
+from .protocol import MacroTooLong, colors_cmds, dpi_byte, dpi_cmds, encode_dpi_table, report_rate_cmd
+from . import services
+
+
+def _ok(**kw) -> dict:
+    return {"ok": True, **kw}
+
+
+def _err(msg: str) -> dict:
+    return {"ok": False, "error": msg}
+
+
+class Api:
+    def __init__(self, store: Store, device, macro_store: MacroStore, effects: EffectTable = DEFAULT_EFFECTS,
+                 debounce_s: float = 0.15, on_manual_select: Callable[[str], None] = lambda pid: None,
+                 on_pause: Callable[[bool], None] = lambda p: None, on_change: Callable[[], None] = lambda: None):
+        self._store, self._dev, self._mstore, self._effects = store, device, macro_store, effects
+        self._debounce_s = debounce_s
+        self._on_manual_select, self._on_pause, self._on_change = on_manual_select, on_pause, on_change
+        self._lock = threading.RLock()
+        self._st: State = store.load()
+        self._timers: dict[str, threading.Timer] = {}
+        self.paused = False
+
+    # -- helpers -----------------------------------------------------------
+    def _active(self) -> Profile:
+        return self._st.get(self._st.active_id) or self._st.profiles[0]
+
+    def _save(self) -> None:
+        self._store.save(self._st)
+        self._on_change()
+
+    def _submit(self, key: str, packets) -> None:
+        if self._debounce_s <= 0:
+            self._dev.submit(key, packets)
+            return
+        old = self._timers.pop(key, None)
+        if old:
+            old.cancel()
+        t = threading.Timer(self._debounce_s, self._dev.submit, (key, packets))
+        t.daemon = True
+        self._timers[key] = t
+        t.start()
+
+    def apply_active(self) -> None:
+        """Send the whole active profile (used on launch, plug-in, resume, profile switch)."""
+        with self._lock:
+            self._dev.submit("profile", profile_packets(self._active(), self._effects))
+
+    # -- state ---------------------------------------------------------------
+    def get_state(self) -> dict:
+        with self._lock:
+            d = _to_json(self._st)
+            d["effects"] = [asdict(e) for e in self._effects]
+            d["buttons"] = {str(k): v for k, v in BUTTONS.items()}
+            d["paused"] = self.paused
+            return d
+
+    def select_profile(self, pid: str, manual: bool = True) -> dict:
+        with self._lock:
+            if not self._st.get(pid):
+                return _err("unknown profile")
+            self._st.active_id = pid
+            self._save()
+            self.apply_active()
+        if manual:
+            self._on_manual_select(pid)
+        return _ok()
+
+    def save_profile(self, d: dict) -> dict:
+        with self._lock:
+            p = self._st.get(d.get("id", ""))
+            if not p:
+                return _err("unknown profile")
+            p.name = str(d.get("name", p.name))[:40] or p.name
+            self._save()
+            return _ok()
+
+    def new_profile(self, name: str) -> dict:
+        with self._lock:
+            p = copy.deepcopy(self._active())
+            p.id, p.name, p.games = new_id(), (name or "New profile")[:40], []
+            self._st.profiles.append(p)
+            self._save()
+            return _ok(id=p.id)
+
+    def delete_profile(self, pid: str) -> dict:
+        with self._lock:
+            if pid == self._st.normal_id:
+                return _err("The Normal use profile can't be deleted")
+            p = self._st.get(pid)
+            if not p:
+                return _err("unknown profile")
+            self._st.profiles.remove(p)
+            if self._st.active_id == pid:
+                self._st.active_id = self._st.normal_id
+                self.apply_active()
+            self._save()
+            return _ok()
+
+    def set_normal(self, pid: str) -> dict:
+        with self._lock:
+            if not self._st.get(pid):
+                return _err("unknown profile")
+            self._st.normal_id = pid
+            self._save()
+            return _ok()
+
+    def set_games(self, pid: str, exes: list[str]) -> dict:
+        with self._lock:
+            target = self._st.get(pid)
+            if not target:
+                return _err("unknown profile")
+            exes = sorted({e.strip().lower() for e in exes if e.strip()})
+            for p in self._st.profiles:
+                p.games = [g for g in p.games if g not in exes]
+            target.games = exes
+            self._save()
+            return _ok()
+
+    def game_rules(self) -> tuple[dict[str, str], str]:
+        with self._lock:
+            return {g: p.id for p in self._st.profiles for g in p.games}, self._st.normal_id
+
+    def running_programs(self) -> dict:
+        skip = {"svchost.exe", "system", "registry", "smss.exe", "csrss.exe", "wininit.exe", "services.exe",
+                "lsass.exe", "winlogon.exe", "dwm.exe", "explorer.exe", "conhost.exe", "runtimebroker.exe"}
+        try:
+            names = sorted(e for e in services.running_exes() if e.endswith(".exe") and e not in skip)
+        except OSError:
+            names = []
+        return _ok(programs=names)
+
+    # -- settings that go to the mouse -----------------------------------------
+    def set_dpi(self, levels: list[int], active: int) -> dict:
+        with self._lock:
+            levels = [int(x) for x in levels]
+            try:
+                encode_dpi_table(levels, int(active))
+            except ValueError as e:
+                return _err(str(e))
+            p = self._active()
+            p.dpi_levels = (levels + p.dpi_levels[len(levels):])[:8]
+            p.dpi_active = int(active)
+            self._save()
+            self._submit("dpi", dpi_cmds(p.dpi_levels, p.dpi_active))
+            return _ok()
+
+    def set_polling(self, hz: int) -> dict:
+        with self._lock:
+            try:
+                pkt = report_rate_cmd(int(hz))
+            except ValueError as e:
+                return _err(str(e))
+            self._active().polling_hz = int(hz)
+            self._save()
+            self._submit("rate", [("feature", pkt)])
+            return _ok()
+
+    def set_lighting(self, d: dict) -> dict:
+        with self._lock:
+            try:
+                lt = Lighting(effect=int(d["effect"]), speed=int(d.get("speed", 2)),
+                              brightness=int(d.get("brightness", 4)),
+                              colors=[tuple(int(x) for x in c) for c in d["colors"]],
+                              same_color=bool(d.get("same_color", True)))
+                if not 0 <= lt.effect < len(self._effects) or len(lt.colors) != 8:
+                    raise ValueError("bad effect or colours")
+                colors = [lt.colors[0]] * 8 if lt.same_color else lt.colors
+                packets = [effect_packet(self._effects, lt.effect, lt.speed, lt.brightness), *colors_cmds(colors)]
+            except (KeyError, ValueError, TypeError) as e:
+                return _err(str(e))
+            self._active().lighting = lt
+            self._save()
+            self._submit("lighting", packets)
+            return _ok()
+
+    def set_binding(self, index: int, d: dict) -> dict:
+        with self._lock:
+            index = int(index)
+            if not editable(index):
+                return _err("This button can't be changed")
+            try:
+                b = Binding(str(d["kind"]), int(d.get("value", 0)), int(d.get("mods", 0)), int(d.get("mode", 0)))
+                p = self._active()
+                buttons = dict(p.buttons)
+                buttons[index] = b
+                packets = matrix_cmds(buttons)
+            except (KeyError, ValueError, TypeError) as e:
+                return _err(str(e))
+            p.buttons = buttons
+            self._save()
+            self._submit("matrix", packets)
+            return _ok()
+
+    def get_snap_values(self) -> dict:
+        return _ok(values=list(self._st.snap_values))
+
+    def set_snap_values(self, values: list[int]) -> dict:
+        with self._lock:
+            try:
+                vals = sorted({int(v) for v in values})
+                for v in vals:
+                    dpi_byte(v)
+            except (ValueError, TypeError) as e:
+                return _err(str(e))
+            self._st.snap_values = vals
+            self._save()
+            return _ok()
+
+    # -- macros ----------------------------------------------------------------
+    def macros(self) -> dict:
+        return _ok(macros=[asdict(m) for m in self._mstore.load()])
+
+    def save_macro(self, d: dict) -> dict:
+        with self._lock:
+            ms = self._mstore.load()
+            slot = d.get("slot")
+            existing = next((m for m in ms if m.slot == slot), None) if slot else None
+            if not existing:
+                slot = MacroStore.free_slot(ms)
+                if slot is None:
+                    return _err("All 12 macro slots are in use")
+            try:
+                m = Macro(str(d.get("name", "Macro"))[:40], int(slot), [tuple(int(x) for x in s) for s in d["steps"]],
+                          int(d.get("repeat", 1)))
+                packets = upload_packets(m)
+            except MacroTooLong:
+                return _err("This macro is too long for the mouse (about 60 key presses max)")
+            except (KeyError, ValueError, TypeError) as e:
+                return _err(str(e))
+            ms = [x for x in ms if x.slot != m.slot] + [m]
+            self._mstore.save(sorted(ms, key=lambda x: x.slot))
+            self._dev.submit(f"macro-{m.slot}", packets)
+            return _ok(slot=m.slot)
+
+    def delete_macro(self, slot: int) -> dict:
+        with self._lock:
+            ms = [m for m in self._mstore.load() if m.slot != int(slot)]
+            self._mstore.save(ms)
+            return _ok()
+
+    # -- misc ------------------------------------------------------------------
+    def pause_autoswitch(self, paused: bool) -> dict:
+        self.paused = bool(paused)
+        self._on_pause(self.paused)
+        return _ok()
+
+    def vendor_status(self) -> dict:
+        return _ok(running=services.vendor_running())
+
+    def close_vendor(self) -> dict:
+        return _ok(closed=services.close_vendor())
