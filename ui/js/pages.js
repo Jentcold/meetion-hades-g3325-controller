@@ -101,7 +101,18 @@ function profileSettings(root, ctx) {
 function lightingControls(ctx, compact = false) {
   const lt = structuredClone(ctx.active().lighting);
   const effects = ctx.state.effects;
-  const send = () => ctx.call('set_lighting', lt);
+  // Edits change a draft; nothing reaches the mouse or the profile until Save.
+  const saveBtn = h('button', { class: 'btn primary', disabled: true }, 'Save');
+  const undoBtn = h('button', { class: 'btn', disabled: true }, 'Undo changes');
+  const state = h('span', { class: 'muted grow' });
+  const send = (dirty = true) => { saveBtn.disabled = undoBtn.disabled = !dirty; state.textContent = dirty ? 'Not saved yet' : ''; };
+  saveBtn.addEventListener('click', async () => {
+    const r = await ctx.call('set_lighting', lt);
+    if (r?.ok === false) return;
+    await ctx.refresh(false);               // the whole app now shows the saved lighting
+    send(false); state.textContent = 'Saved';
+  });
+  undoBtn.addEventListener('click', () => ctx.refresh());
   const speed = h('input', { type: 'range', min: 0, max: 4, step: 1, value: 4 - lt.speed });
   const bright = h('input', { type: 'range', min: 1, max: 4, step: 1, value: lt.brightness });
   let picker, colourSync, speedRow, brightRow;
@@ -160,13 +171,14 @@ function lightingControls(ctx, compact = false) {
   syncColours();
   colourSync = syncColours;
   const colours = [sw, sameRow, note];
-  return { effect, colours };
+  const actions = h('div', { class: 'row save-row' }, state, undoBtn, saveBtn);
+  return { effect, colours, actions };
 }
 
 function lighting(root, ctx) {
   root.append(...header('Lighting', 'Pick an effect and the colours it uses.'));
   const c = lightingControls(ctx);
-  root.append(h('div', { class: 'card' }, h('h2', {}, 'Effect'), ...c.effect), h('div', { class: 'card' }, h('h2', {}, 'Effect colours'), ...c.colours));
+  root.append(h('div', { class: 'card' }, h('h2', {}, 'Effect'), ...c.effect), h('div', { class: 'card' }, h('h2', {}, 'Effect colours'), ...c.colours), c.actions);
 }
 
 // -- DPI & polling ---------------------------------------------------------------
@@ -489,7 +501,7 @@ function home(root, ctx) {
       box(ctx, 'Macros', 'macros', mlist)),
     h('div', { class: 'col right' },
       box(ctx, 'DPI & polling', 'settings#dpi-levels', h('div', { class: 'sub' }, 'DPI'), dpiSlider(ctx), h('div', { class: 'sub' }, 'Polling rate'), ...pollingSlider(ctx)),
-      box(ctx, 'Lighting', 'lighting', ...light.effect, ...light.colours))));
+      box(ctx, 'Lighting', 'lighting', ...light.effect, ...light.colours, light.actions))));
 
   ctx.macros = ctx.macros || [];
   drawButtons(); drawMacros();

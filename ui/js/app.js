@@ -13,6 +13,7 @@ export const ctx = {
   async call(name, ...args) {
     const r = await this.api[name](...args);
     if (r && r.ok === false) toast(r.error || 'Something went wrong', true);
+    else if (/^(set_|select_|save_|new_|delete_|pause_)/.test(name)) { this.state = await this.api.get_state(); drawPill(); }   // keep every page in step
     return r;
   },
   async refresh(rerender = true) {

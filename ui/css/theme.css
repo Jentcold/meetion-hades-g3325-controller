@@ -200,3 +200,6 @@ body.flyout .dot.ok { background: var(--ok); } body.flyout .dot.warn { backgroun
 @keyframes rise { from { opacity: 0; transform: translateY(6px) scale(.98); } }
 @media (prefers-reduced-motion: reduce) { .modal-back, .button-card { animation: none; } }
 .embers { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
+
+.save-row { margin-top: 14px; gap: 8px; }
+.home .save-row .btn { padding: 5px 12px; font-size: 13px; }
