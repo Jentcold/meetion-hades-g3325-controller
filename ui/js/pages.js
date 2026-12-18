@@ -116,21 +116,28 @@ function lightingControls(ctx, compact = false) {
     h('div', { class: 'row', style: compact ? '' : 'margin-top:16px' }, h('span', { style: lw }, 'Speed'), speed),
     h('div', { class: 'row' }, h('span', { style: lw }, 'Brightness'), bright)];
 
-  // One colour for the whole mouse: the mouse keeps 8 colour slots (one per DPI level), but you
-  // want your effect to look the same on every level, so the same colour goes into all 8.
-  lt.same_color = true;
-  const colour = h('input', { type: 'color', value: hex(lt.colors[0]), 'aria-label': 'Lighting colour' });
-  colour.addEventListener('input', () => { lt.colors = lt.colors.map(() => rgb(colour.value)); });
-  colour.addEventListener('change', () => { lt.same_color = true; send(); });
+  const sw = h('div', { class: 'swatches' + (compact ? ' small' : '') });
+  const same = h('input', { type: 'checkbox', checked: lt.same_color });
+  const drawSwatches = () => {
+    sw.replaceChildren();
+    lt.colors.forEach((c, i) => {
+      const inp = h('input', { type: 'color', value: hex(c), disabled: lt.same_color && i > 0, title: `Colour ${i + 1}` });
+      inp.addEventListener('input', () => { lt.colors[i] = rgb(inp.value); if (lt.same_color) lt.colors = lt.colors.map(() => rgb(inp.value)); });
+      inp.addEventListener('change', () => { drawSwatches(); send(); });
+      sw.append(h('div', { class: 'swatch' }, inp, compact ? null : (lt.same_color && i === 0 ? 'All' : `${i + 1}`)));
+    });
+  };
+  same.addEventListener('change', () => { lt.same_color = same.checked; drawSwatches(); send(); });
+  drawSwatches();
   sync();
-  const colours = [h('div', { class: 'swatches' + (compact ? ' small' : '') }, h('div', { class: 'swatch' }, colour, compact ? null : 'Colour'))];
+  const colours = [sw, h('label', { class: 'check', style: 'margin-top:12px' }, same, 'Use one colour')];
   return { effect, colours };
 }
 
 function lighting(root, ctx) {
-  root.append(...header('Lighting', 'The effect and colour stay the same whatever DPI level you are on.'));
+  root.append(...header('Lighting', 'Pick an effect and the colours it uses.'));
   const c = lightingControls(ctx);
-  root.append(h('div', { class: 'card' }, h('h2', {}, 'Effect'), ...c.effect), h('div', { class: 'card' }, h('h2', {}, 'Colour'), ...c.colours));
+  root.append(h('div', { class: 'card' }, h('h2', {}, 'Effect'), ...c.effect), h('div', { class: 'card' }, h('h2', {}, 'Effect colours'), ...c.colours));
 }
 
 // -- DPI & polling ---------------------------------------------------------------

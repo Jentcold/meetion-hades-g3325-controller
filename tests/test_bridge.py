@@ -142,9 +142,8 @@ class ReadingDevice(FakeDevice):
 
 
 def _reading_api(tmp_path, reply, dry_run=False):
-    from hades.protocol import build
     api, _, store = make(tmp_path)
-    dev = ReadingDevice(build(0x8B, reply))
+    dev = ReadingDevice(bytes([0x8B, reply, 0, 0, 0, 0, 0, 0]))
     dev.dry_run = dry_run
     api._dev = dev
     return api, dev, store
