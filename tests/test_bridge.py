@@ -86,3 +86,18 @@ def test_save_macro_assigns_slot_and_uploads(tmp_path):
     r = api.save_macro({'name': 'AB', 'steps': [[1, 4], [2, 4]], 'repeat': 1})
     assert r['ok'] and r['slot'] == 1 and dev.submits[-1][0] == 'macro-1'
     assert not api.save_macro({'name': 'long', 'steps': [[1, 4], [2, 4]] * 40, 'repeat': 1})['ok']
+
+
+def test_settings_and_status(tmp_path):
+    ps = import_vendor(VENDOR)
+    seen, opened = [], []
+    api = Api(Store(tmp_path / 'p.json'), FakeDevice(), MacroStore(tmp_path / 'm.json'), debounce_s=0,
+              settings={'autostart': False, 'dry_run': False}, on_setting=lambda k, v: seen.append((k, v)),
+              status=lambda: {'present': True, 'dry_run': False}, on_open_main=lambda: opened.append(1))
+    assert api.get_state()['settings'] == {'autostart': False, 'dry_run': False}
+    assert api.set_setting('autostart', True)['ok'] and seen == [('autostart', True)]
+    assert api.get_state()['settings']['autostart'] is True
+    assert not api.set_setting('pointer_speed', 3)['ok']
+    assert api.device_status() == {'ok': True, 'present': True, 'dry_run': False}
+    api.open_main()
+    assert opened == [1]

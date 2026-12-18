@@ -25,7 +25,10 @@ def _err(msg: str) -> dict:
 class Api:
     def __init__(self, store: Store, device, macro_store: MacroStore, effects: EffectTable = DEFAULT_EFFECTS,
                  debounce_s: float = 0.15, on_manual_select: Callable[[str], None] = lambda pid: None,
-                 on_pause: Callable[[bool], None] = lambda p: None, on_change: Callable[[], None] = lambda: None):
+                 on_pause: Callable[[bool], None] = lambda p: None, on_change: Callable[[], None] = lambda: None,
+                 settings: dict | None = None, on_setting: Callable[[str, Any], None] = lambda k, v: None,
+                 status: Callable[[], dict] = lambda: {"present": False, "dry_run": False},
+                 on_open_main: Callable[[], None] = lambda: None):
         self._store, self._dev, self._mstore, self._effects = store, device, macro_store, effects
         self._debounce_s = debounce_s
         self._on_manual_select, self._on_pause, self._on_change = on_manual_select, on_pause, on_change
@@ -33,6 +36,8 @@ class Api:
         self._st: State = store.load()
         self._timers: dict[str, threading.Timer] = {}
         self.paused = False
+        self._settings = settings if settings is not None else {"autostart": False, "dry_run": False}
+        self._on_setting, self._status, self._on_open_main = on_setting, status, on_open_main
 
     # -- helpers -----------------------------------------------------------
     def _active(self) -> Profile:
@@ -66,6 +71,7 @@ class Api:
             d["effects"] = [asdict(e) for e in self._effects]
             d["buttons"] = {str(k): v for k, v in BUTTONS.items()}
             d["paused"] = self.paused
+            d["settings"] = dict(self._settings)
             return d
 
     def select_profile(self, pid: str, manual: bool = True) -> dict:
@@ -263,3 +269,19 @@ class Api:
 
     def close_vendor(self) -> dict:
         return _ok(closed=services.close_vendor())
+
+    SETTING_KEYS = ("autostart", "dry_run")
+
+    def set_setting(self, key: str, value: Any) -> dict:
+        if key not in self.SETTING_KEYS:
+            return _err(f"unknown setting {key!r}")
+        self._settings[key] = bool(value)
+        self._on_setting(key, bool(value))
+        return _ok()
+
+    def device_status(self) -> dict:
+        return _ok(**self._status())
+
+    def open_main(self) -> dict:
+        self._on_open_main()
+        return _ok()

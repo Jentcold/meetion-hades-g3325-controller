@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hades Control</title>
+<link rel="stylesheet" href="css/theme.css">
+</head>
+<body class="flyout">
+<div class="head"><img src="img/logo.png" alt="" onerror="this.style.display='none'"><span class="grow">Hades Control</span><span class="dot" id="dot"></span></div>
+<div>
+  <h2>Profile</h2>
+  <div class="chips" id="profiles"></div>
+</div>
+<div>
+  <div class="row"><h2 class="grow" style="margin:0">DPI</h2><div class="chips" id="levels"></div></div>
+  <div class="row" style="margin-top:6px"><input type="range" id="dpi" min="200" max="10000" step="1"><span class="val" id="dpi-val"></span></div>
+</div>
+<div>
+  <h2>Polling rate</h2>
+  <div class="row"><input type="range" id="poll" min="0" max="3" step="1"><span class="val" id="poll-val"></span></div>
+  <div class="stops" style="margin-right:84px"><span>125</span><span>250</span><span>500</span><span>1000</span></div>
+</div>
+<div style="flex:1"></div>
+<button class="btn primary" id="open">Open Hades Control</button>
+<script type="module">
+import { snap, pollingFromPos, posFromPolling } from './js/sliders.js';
+import { h, fill } from './js/pages.js';
+const $ = (s) => document.querySelector(s);
+let api, st, level = 0;
+const active = () => st.profiles.find((p) => p.id === st.active_id) || st.profiles[0];
+
+function draw() {
+  const p = active();
+  level = Math.min(level, p.dpi_active - 1);
+  $('#profiles').replaceChildren(...st.profiles.map((q) => h('span', { class: 'chip' + (q.id === st.active_id ? ' on' : ''),
+    onclick: async () => { await api.select_profile(q.id); await refresh(); } }, q.name)));
+  $('#levels').replaceChildren(...p.dpi_levels.slice(0, p.dpi_active).map((_, i) => h('span', { class: 'chip' + (i === level ? ' on' : ''),
+    onclick: () => { level = i; draw(); } }, i + 1)));
+  const d = $('#dpi'); d.value = p.dpi_levels[level]; $('#dpi-val').textContent = p.dpi_levels[level] + ' DPI'; fill(d);
+  const q = $('#poll'); q.value = posFromPolling(p.polling_hz); $('#poll-val').textContent = p.polling_hz + ' Hz'; fill(q);
+}
+async function refresh() { st = await api.get_state(); draw(); }
+
+async function start(a) {
+  api = a;
+  const d = $('#dpi'), q = $('#poll');
+  d.addEventListener('input', () => { const v = snap(Number(d.value), st.snap_values); active().dpi_levels[level] = v; $('#dpi-val').textContent = v + ' DPI'; fill(d); });
+  d.addEventListener('change', async () => { const p = active(); await api.set_dpi(p.dpi_levels, p.dpi_active); refresh(); });
+  q.addEventListener('input', () => { $('#poll-val').textContent = pollingFromPos(q.value) + ' Hz'; fill(q); });
+  q.addEventListener('change', async () => { await api.set_polling(pollingFromPos(q.value)); refresh(); });
+  $('#open').addEventListener('click', () => api.open_main());
+  window.hadesRefresh = refresh;
+  const status = async () => { try { const s = await api.device_status(); $('#dot').className = 'dot ' + (s.present ? 'ok' : 'warn'); } catch {} };
+  await refresh(); status(); setInterval(status, 3000);
+}
+if (window.pywebview?.api) start(window.pywebview.api);
+else window.addEventListener('pywebviewready', () => start(window.pywebview.api));
+</script>
+</body>
+</html>
