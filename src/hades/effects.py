@@ -24,8 +24,9 @@ class Effect:
     uses_colors: bool = False
 
 
-# The vendor screen shows 4 colour slots: 0, 2, 3 and 4 of the mouse's 8 (the others stay as they are).
-COLOR_SLOTS = (0, 2, 3, 4)
+# All 8 colour slots: the real mouse cycles through every one of them in an effect (the vendor
+# screen only showed 4, which left the hidden ones playing old colours).
+COLOR_SLOTS = tuple(range(8))
 
 
 EffectTable = list[Effect]

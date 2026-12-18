@@ -146,13 +146,12 @@ class Api:
             return {g: p.id for p in self._st.profiles for g in p.games}, self._st.normal_id
 
     def running_programs(self) -> dict:
-        skip = {"svchost.exe", "system", "registry", "smss.exe", "csrss.exe", "wininit.exe", "services.exe",
-                "lsass.exe", "winlogon.exe", "dwm.exe", "explorer.exe", "conhost.exe", "runtimebroker.exe"}
+        """Open programs (with a window) for the game picker: games first, then other apps."""
         try:
-            names = sorted(e for e in services.running_exes() if e.endswith(".exe") and e not in skip)
+            progs = [{k: p[k] for k in ("exe", "title", "kind")} for p in services.windowed_programs()]
         except OSError:
-            names = []
-        return _ok(programs=names)
+            progs = []
+        return _ok(programs=progs)
 
     # -- settings that go to the mouse -----------------------------------------
     def set_dpi(self, levels: list[int], active: int) -> dict:

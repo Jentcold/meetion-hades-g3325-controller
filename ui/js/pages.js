@@ -56,6 +56,42 @@ export function describe(b, macros = []) {
   }
 }
 
+// The game picker: open programs (games first), a search box, and typing a file name as a fallback.
+function openGamePicker(ctx, onPick) {
+  const search = h('input', { type: 'text', placeholder: 'Search, or type a file name like valorant.exe', class: 'grow', 'aria-label': 'Search programs' });
+  const list = h('div', { class: 'picker-list' });
+  let progs = null;
+  const close = () => { back.remove(); document.removeEventListener('keydown', esc); };
+  const esc = (e) => { if (e.key === 'Escape') close(); };
+  const pick = (exe) => { close(); onPick(exe); };
+  const row = (p) => h('button', { class: 'item pick', onclick: () => pick(p.exe) },
+    h('span', { class: 'grow' }, p.title), h('span', { class: 'muted' }, p.exe));
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const hit = (p) => !q || p.title.toLowerCase().includes(q) || p.exe.includes(q);
+    list.replaceChildren();
+    if (!progs) { list.append(h('p', { class: 'muted' }, 'Looking for open programs…')); return; }
+    const games = progs.filter((p) => p.kind === 'game' && hit(p)), apps = progs.filter((p) => p.kind !== 'game' && hit(p));
+    if (games.length) list.append(h('div', { class: 'sub' }, 'Games'), ...games.map(row));
+    if (apps.length) list.append(h('div', { class: 'sub', style: 'margin-top:12px' }, 'Other open apps'), ...apps.map(row));
+    if (!games.length && !apps.length) list.append(h('p', { class: 'muted' }, q ? 'Nothing open matches.' : 'No open programs found. Start the game, then try again.'));
+    if (q && /^[\w .()-]+$/.test(q)) list.append(h('button', { class: 'item pick', style: 'margin-top:12px', onclick: () => pick(q) },
+      h('span', { class: 'grow' }, `Add "${q.endsWith('.exe') ? q : q + '.exe'}" by name`), h('span', { class: 'muted' }, 'for a game that isn\'t open')));
+  };
+  search.addEventListener('input', draw);
+  search.addEventListener('keydown', (e) => { if (e.key === 'Enter') list.querySelector('.pick')?.click(); });
+  const card = h('div', { class: 'card button-card', role: 'dialog', 'aria-label': 'Add a game' },
+    h('div', { class: 'row' }, h('h1', { class: 'grow', style: 'margin:0' }, 'Add a game'),
+      h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: close }, '✕')),
+    h('p', { class: 'hint', style: 'margin:4px 0 14px' }, 'Start the game first, then pick it here. When it\'s in front, this profile switches on by itself.'),
+    h('div', { class: 'row' }, search), list);
+  const back = h('div', { class: 'modal-back', onclick: (e) => { if (e.target === back) close(); } }, card);
+  document.addEventListener('keydown', esc);
+  document.body.append(back);
+  draw(); search.focus();
+  ctx.api.running_programs().then((r) => { progs = r.programs || []; draw(); });
+}
+
 // -- Profiles ------------------------------------------------------------------
 function profileSettings(root, ctx) {
   const st = ctx.state;
@@ -77,20 +113,13 @@ function profileSettings(root, ctx) {
   const games = h('div', { class: 'chips' }, p.games.length ? p.games.map((g) => h('span', { class: 'chip' }, g,
     h('span', { class: 'x', onclick: async () => { await ctx.call('set_games', p.id, p.games.filter((x) => x !== g)); ctx.refresh(); } }, '×')))
     : h('span', { style: 'color:var(--muted)' }, 'No games yet.'));
-  const picker = h('select', {}, h('option', { value: '' }, 'Add a running program…'));
-  ctx.api.running_programs().then((r) => (r.programs || []).forEach((e) => picker.append(h('option', { value: e }, e))));
-  picker.addEventListener('change', async () => { if (picker.value) { await ctx.call('set_games', p.id, [...p.games, picker.value]); ctx.refresh(); } });
-  const typed = h('input', { type: 'text', placeholder: 'or type a file name, e.g. valorant.exe' });
-  typed.addEventListener('keydown', async (e) => {
-    if (e.key === 'Enter' && typed.value.trim()) {
-      const exe = typed.value.trim().toLowerCase();
-      await ctx.call('set_games', p.id, [...p.games, exe.endsWith('.exe') ? exe : exe + '.exe']); ctx.refresh();
-    }
-  });
+  const addGame = async (exe) => { exe = exe.trim().toLowerCase(); if (!exe) return; if (!exe.endsWith('.exe')) exe += '.exe';
+    if (!p.games.includes(exe)) await ctx.call('set_games', p.id, [...p.games, exe]); ctx.refresh(); };
+  const picker = h('button', { class: 'btn', onclick: () => openGamePicker(ctx, addGame) }, '+ Add a game');
   root.append(h('div', { class: 'card' }, h('h2', {}, `Profile: ${p.name}`), h('p', { class: 'hint' }, 'When a linked game is in front, this profile switches on by itself.'),
     h('div', { class: 'row' }, h('span', { style: 'width:90px' }, 'Name'), name),
     h('div', { class: 'row' }, h('span', { style: 'width:90px' }, 'Linked games'), h('div', { class: 'grow' }, games)),
-    h('div', { class: 'row' }, h('span', { style: 'width:90px' }), picker, typed),
+    h('div', { class: 'row' }, h('span', { style: 'width:90px' }), picker),
     h('div', { class: 'row', style: 'margin-top:16px' },
       p.id !== st.normal_id && h('button', { class: 'btn', onclick: async () => { await ctx.call('set_normal', p.id); ctx.refresh(); } }, 'Make default'),
       h('span', { class: 'grow' }),
@@ -143,8 +172,8 @@ function lightingControls(ctx, compact = false) {
   brightRow = h('div', { class: 'row', style: compact ? '' : 'margin-top:16px' }, h('span', { style: lw }, 'Brightness'), bright);
   const effect = [compact ? h('div', { class: 'row' }, h('span', { style: lw }, 'Effect'), picker) : picker, speedRow, brightRow];
 
-  // Colours, as the old app had them: 4 slots, only for effects that use your own colours.
-  const slots = ctx.state.color_slots || [0, 2, 3, 4];
+  // Colours: all 8 slots the mouse cycles through, only for effects that use your own colours.
+  const slots = ctx.state.color_slots || [0, 1, 2, 3, 4, 5, 6, 7];
   const sw = h('div', { class: 'swatches' + (compact ? ' small' : '') });
   const same = h('input', { type: 'checkbox', checked: lt.same_color });
   const note = h('p', { class: 'muted', style: 'margin:8px 0 0' }, 'This effect uses the mouse\'s built-in colours.');

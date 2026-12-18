@@ -10,5 +10,7 @@ def test_effect_rules_match_the_old_app():
     assert got == want
 
 
-def test_the_old_app_shows_four_colour_slots():
-    assert COLOR_SLOTS == (0, 2, 3, 4)
+def test_all_eight_colour_slots_are_editable():
+    # the real mouse cycles through all 8 slots in an effect (owner, 2026-12-18), even though the
+    # vendor screen only showed 4 of them
+    assert COLOR_SLOTS == tuple(range(8))

@@ -63,3 +63,23 @@ def test_vendor_blocks_writes():
 
 def test_vendor_running_real_call():
     assert vendor_running() in (True, False)
+
+
+def test_classify_programs():
+    from hades.services import classify_program as c
+    assert c(r"C:\Program Files (x86)\Steam\steamapps\common\Apex Legends\r5apex.exe") == "game"
+    assert c(r"D:\SteamLibrary\steamapps\common\Elden Ring\Game\eldenring.exe") == "game"
+    assert c(r"C:\Program Files\Epic Games\Fortnite\FortniteGame\Binaries\Win64\FortniteClient-Win64-Shipping.exe") == "game"
+    assert c(r"C:\Riot Games\VALORANT\live\VALORANT.exe") == "game"
+    assert c(r"C:\XboxGames\Forza Horizon 5\Content\ForzaHorizon5.exe") == "game"
+    assert c(r"C:\Program Files (x86)\Steam\steam.exe") == "app"                 # the launcher itself
+    assert c(r"C:\Program Files\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe") == "app"
+    assert c(r"C:\Riot Games\Riot Client\RiotClientServices.exe") == "app"
+    assert c(r"C:\Windows\System32\notepad.exe") == "system"
+    assert c(r"C:\Users\x\AppData\Local\Discord\app-1.0\Discord.exe") == "app"
+
+
+def test_windowed_programs_real_call():
+    from hades.services import windowed_programs
+    progs = windowed_programs()
+    assert isinstance(progs, list) and all({"exe", "title", "kind"} <= set(p) for p in progs)

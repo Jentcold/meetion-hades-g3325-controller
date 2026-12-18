@@ -1,18 +1,23 @@
 // Animated embers behind the app: they rise from the glow under the mouse, sway, flicker and fade.
 // The glow and the embers take the colour of the saved mouse lighting (setGlow).
 // Cheap: one canvas, ~60 dots, 30 fps, paused while the window is hidden; still for reduced motion.
-const glow = { mode: 'colors', list: [[232, 70, 44]], cur: [232, 70, 44], idx: 0, held: 0 };
+const glow = { mode: 'colors', list: [[232, 70, 44]], cur: [232, 70, 44], idx: 0, held: 0, hold: 4, hue: 24 };
 const OFF = [70, 70, 78];
-const HOLD_S = 4;                                   // seconds on each colour when there are several
+// Seconds per colour (and rainbow degrees per second) for effect speed 0 (slowest) .. 4 (fastest).
+// An estimate: the app can't see the mouse's own timing, so it keeps pace rather than lockstep.
+const HOLD_BY_SPEED = [4, 3, 2.2, 1.5, 1];
 
 // lighting: the active profile's saved lighting; effects: the effect table from the app state
-export function setGlow(lighting, effects, slots = [0, 2, 3, 4]) {
+export function setGlow(lighting, effects, slots = [0, 1, 2, 3, 4, 5, 6, 7]) {
   const e = effects?.[lighting?.effect];
+  const sp = e?.uses_speed ? Math.max(0, Math.min(4, lighting.speed ?? 2)) : 1;
+  glow.hold = HOLD_BY_SPEED[sp]; glow.hue = 360 / (HOLD_BY_SPEED[sp] * 8);
   if (!e || /^off$/i.test(e.name)) { glow.mode = 'off'; return; }
   if (!e.uses_colors) { glow.mode = 'rainbow'; return; }   // effects with the mouse's built-in colours
   const cols = lighting.same_color ? [lighting.colors[0]] : slots.map((i) => lighting.colors[i]);
-  const uniq = cols.filter((c, i) => cols.findIndex((d) => d.join() === c.join()) === i);
-  glow.mode = 'colors'; glow.list = uniq.length ? uniq : [[232, 70, 44]]; glow.idx %= glow.list.length;
+  // keep the mouse's order (repeats included) so the background steps through the same sequence
+  glow.mode = 'colors'; glow.list = cols.length ? cols : [[232, 70, 44]]; glow.idx %= glow.list.length;
+  if (glow.list.every((c) => c.join() === glow.list[0].join())) glow.list = [glow.list[0]];
 }
 
 function hsl(h) {                                   // hue 0..360 -> rgb at full saturation
@@ -23,13 +28,13 @@ function hsl(h) {                                   // hue 0..360 -> rgb at full
 function stepGlow(dt, t) {
   let target;
   if (glow.mode === 'off') target = OFF;
-  else if (glow.mode === 'rainbow') target = hsl((t * 24) % 360);
+  else if (glow.mode === 'rainbow') target = hsl((t * glow.hue) % 360);
   else {
     glow.held += dt;
-    if (glow.held > HOLD_S && glow.list.length > 1) { glow.held = 0; glow.idx = (glow.idx + 1) % glow.list.length; }
+    if (glow.held > glow.hold && glow.list.length > 1) { glow.held = 0; glow.idx = (glow.idx + 1) % glow.list.length; }
     target = glow.list[glow.idx];
   }
-  const k = Math.min(1, dt * 1.6);
+  const k = Math.min(1, dt * 3 / glow.hold);
   glow.cur = glow.cur.map((v, i) => v + (target[i] - v) * k);
   const c = glow.cur.map((v) => Math.round(v)).join(',');
   document.documentElement.style.setProperty('--glow', c);
