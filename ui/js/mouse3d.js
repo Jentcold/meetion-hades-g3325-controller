@@ -180,9 +180,11 @@ export function mountMouse(view, { names, labels, describe, onPick, logoColor = 
   });
   canvas.addEventListener('pointerleave', () => { hovered = null; tip.style.display = 'none'; paint(); });
 
+  let lastW = 0, lastH = 0;
   const resize = () => {
     const w = view.clientWidth, h = view.clientHeight;
-    if (!w || !h) return;
+    if (!w || !h || (w === lastW && h === lastH)) return;
+    lastW = w; lastH = h;
     renderer.setSize(w, h, false);
     camera.aspect = w / h; camera.updateProjectionMatrix();
   };

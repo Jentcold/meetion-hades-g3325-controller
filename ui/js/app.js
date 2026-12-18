@@ -42,6 +42,9 @@ async function start(api) {
   document.querySelectorAll('nav button[data-page]').forEach((b) =>
     b.addEventListener('click', () => { ctx.page = b.dataset.page; render(); }));
   $('#close-vendor').addEventListener('click', async () => { await ctx.call('close_vendor'); pollStatus(); });
+  const setup = () => $('#setup-banner').classList.toggle('show', !ctx.state.settings?.first_write_ok);
+  $('#setup-ok').addEventListener('click', async () => { await ctx.call('set_setting', 'first_write_ok', true); await ctx.refresh(false); setup(); });
+  setup();
   window.hadesRefresh = () => ctx.refresh();   // Python calls this after tray / auto-switch changes
   render();
   pollStatus();

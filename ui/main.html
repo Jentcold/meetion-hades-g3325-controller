@@ -3,11 +3,12 @@
 <head>
 <meta charset="utf-8">
 <title>Hades Control</title>
+<link rel="icon" href="img/meetion-m.svg">
 <link rel="stylesheet" href="css/theme.css">
 </head>
 <body>
 <nav>
-  <div class="brand"><img src="img/logo.png" alt="" onerror="this.style.display='none'">Hades Control</div>
+  <div class="brand"><img src="img/meetion-m.svg" alt="MeeTion">Hades Control</div>
   <button data-page="profiles" class="on">Profiles</button>
   <button data-page="lighting">Lighting</button>
   <button data-page="dpi">DPI &amp; Polling</button>
@@ -21,6 +22,10 @@
   <div class="banner" id="vendor-banner">
     <span class="grow">The MeeTion app is open. Changes won't reach the mouse until it's closed.</span>
     <button class="btn small" id="close-vendor">Close MeeTion app</button>
+  </div>
+  <div class="banner" id="setup-banner">
+    <span class="grow">Hades Control hasn't changed your mouse yet. When you're ready, it will send your current profile.</span>
+    <button class="btn small primary" id="setup-ok">Start using Hades Control</button>
   </div>
   <section id="page"></section>
 </main>

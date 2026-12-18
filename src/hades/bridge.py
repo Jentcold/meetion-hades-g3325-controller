@@ -270,7 +270,7 @@ class Api:
     def close_vendor(self) -> dict:
         return _ok(closed=services.close_vendor())
 
-    SETTING_KEYS = ("autostart", "dry_run")
+    SETTING_KEYS = ("autostart", "dry_run", "first_write_ok")
 
     def set_setting(self, key: str, value: Any) -> dict:
         if key not in self.SETTING_KEYS:

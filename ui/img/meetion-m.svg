@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 42">
+  <!-- MeeTion "M" shield emblem, redrawn as a vector after the vendor app's brand mark -->
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd27a"/>
+      <stop offset="0.3" stop-color="#ff8a32"/>
+      <stop offset="0.58" stop-color="#e8361a"/>
+      <stop offset="1" stop-color="#3a0500"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#g)" fill-rule="evenodd"
+        d="M24 2.5 L45 10 L38.5 28.5 L24 40 L9.5 28.5 L3 10 Z M24 6.8 L37.5 14 L24 21.5 L10.5 14 Z"/>
+  <g fill="none" stroke="#17181b" stroke-linejoin="miter" stroke-linecap="butt">
+    <polyline points="10.5,17.5 24,27.5 37.5,17.5" stroke-width="1.5"/>
+    <polyline points="9,18.5 16,33" stroke-width="1.1"/>
+    <polyline points="39,18.5 32,33" stroke-width="1.1"/>
+  </g>
+</svg>

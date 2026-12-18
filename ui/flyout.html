@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="css/theme.css">
 </head>
 <body class="flyout">
-<div class="head"><img src="img/logo.png" alt="" onerror="this.style.display='none'"><span class="grow">Hades Control</span><span class="dot" id="dot"></span></div>
+<div class="head"><img src="img/meetion-m.svg" alt="MeeTion"><span class="grow">Hades Control</span><span class="dot" id="dot"></span></div>
 <div>
   <h2>Profile</h2>
   <div class="chips" id="profiles"></div>
@@ -21,6 +21,7 @@
   <div class="stops" style="margin-right:84px"><span>125</span><span>250</span><span>500</span><span>1000</span></div>
 </div>
 <div style="flex:1"></div>
+<p class="hint" id="setup" style="display:none;margin:0">Open Hades Control once to confirm before it changes your mouse.</p>
 <button class="btn primary" id="open">Open Hades Control</button>
 <script type="module">
 import { snap, pollingFromPos, posFromPolling } from './js/sliders.js';
@@ -39,7 +40,10 @@ function draw() {
   const d = $('#dpi'); d.value = p.dpi_levels[level]; $('#dpi-val').textContent = p.dpi_levels[level] + ' DPI'; fill(d);
   const q = $('#poll'); q.value = posFromPolling(p.polling_hz); $('#poll-val').textContent = p.polling_hz + ' Hz'; fill(q);
 }
-async function refresh() { st = await api.get_state(); draw(); }
+async function refresh() {
+  st = await api.get_state(); draw();
+  $('#setup').style.display = st.settings?.first_write_ok ? 'none' : '';
+}
 
 async function start(a) {
   api = a;
@@ -49,6 +53,7 @@ async function start(a) {
   q.addEventListener('input', () => { $('#poll-val').textContent = pollingFromPos(q.value) + ' Hz'; fill(q); });
   q.addEventListener('change', async () => { await api.set_polling(pollingFromPos(q.value)); refresh(); });
   $('#open').addEventListener('click', () => api.open_main());
+  window.addEventListener('blur', () => api.hide_flyout());
   window.hadesRefresh = refresh;
   const status = async () => { try { const s = await api.device_status(); $('#dot').className = 'dot ' + (s.present ? 'ok' : 'warn'); } catch {} };
   await refresh(); status(); setInterval(status, 3000);
