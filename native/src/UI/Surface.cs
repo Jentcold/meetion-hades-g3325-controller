@@ -141,7 +141,11 @@ public class Surface : Control
     public Action<Graphics, Rectangle> PaintBack = (g, r) => g.Clear(Th.Bg);
     public readonly Anim Anim = new();
     public float UiAlpha = 1;             // whole-UI fade (page change)
-    Bitmap _ui, _old;
+    // the UI layer, the page being faded out, and the frame being put together: all GDI pictures
+    Dib _uiDib, _oldDib, _frame;
+    Bitmap _ui => _uiDib?.Bmp;
+    /// <summary>Background painted with GDI (fast); returns false to fall back to PaintBack.</summary>
+    public Func<Dib, Rectangle, bool> PaintBackGdi;
     float _oldAlpha;
     Region _dirty = new();
     bool _allDirty = true;
@@ -151,7 +155,7 @@ public class Surface : Control
 
     public Surface()
     {
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer |
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                  ControlStyles.Selectable | ControlStyles.ResizeRedraw | ControlStyles.Opaque, true);
         Root = new RootW { S = this };
         _dirty.MakeEmpty();
@@ -159,7 +163,7 @@ public class Surface : Control
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { _ui?.Dispose(); _old?.Dispose(); _dirty.Dispose(); _tip.Dispose(); Root.Clear(); }
+        if (disposing) { _uiDib?.Dispose(); _oldDib?.Dispose(); _frame?.Dispose(); _dirty.Dispose(); _tip.Dispose(); Root.Clear(); }
         base.Dispose(disposing);
     }
 
@@ -191,14 +195,14 @@ public class Surface : Control
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
-        _ui?.Dispose(); _ui = null; _allDirty = true;
+        _uiDib?.Dispose(); _uiDib = null; _frame?.Dispose(); _frame = null; _allDirty = true;
     }
 
     void EnsureUi()
     {
         var sz = ClientSize;
         if (sz.Width < 1 || sz.Height < 1) return;
-        if (_ui == null || _ui.Size != sz) { _ui?.Dispose(); _ui = new Bitmap(sz.Width, sz.Height, PixelFormat.Format32bppPArgb); _allDirty = true; }
+        if (_uiDib == null || _uiDib.Size != sz) { _uiDib?.Dispose(); _uiDib = new Dib(sz.Width, sz.Height); _allDirty = true; }
         if (!_allDirty && _dirty.IsEmpty(GraphicsCache)) return;
         using var g = Graphics.FromImage(_ui);
         Th.HQ(g);
@@ -279,39 +283,46 @@ public class Surface : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         using var _t = Perf.T($"paint {e.ClipRectangle.Width}x{e.ClipRectangle.Height}");
-        var g = e.Graphics;
-        var clip = e.ClipRectangle;
+        var clip = Rectangle.Intersect(e.ClipRectangle, ClientRectangle);
         EnsureUi();
-        g.CompositingQuality = CompositingQuality.HighSpeed;
-        g.InterpolationMode = InterpolationMode.NearestNeighbor;
-        g.PixelOffsetMode = PixelOffsetMode.Half;
-        PaintBack(g, clip);
-        if (_ui != null)
-        {
-            if (UiAlpha >= 0.999f) g.DrawImage(_ui, clip, clip, GraphicsUnit.Pixel);
-            else DrawFaded(g, _ui, clip, UiAlpha);
-        }
-        if (_old != null && _oldAlpha > 0.001f) DrawFaded(g, _old, clip, _oldAlpha);
+        if (clip.IsEmpty || !Compose(clip)) return;
+        var hdc = e.Graphics.GetHdc();
+        try { Dib.Copy(hdc, clip, _frame.Hdc); }
+        finally { e.Graphics.ReleaseHdc(hdc); }
     }
 
-    static void DrawFaded(Graphics g, Bitmap b, Rectangle clip, float a)
+    /// <summary>Put one area of the window together in _frame: background, embers, UI layer, fading page.</summary>
+    bool Compose(Rectangle clip)
     {
-        using var ia = new ImageAttributes();
-        ia.SetColorMatrix(new ColorMatrix { Matrix33 = a });
-        g.DrawImage(b, clip, clip.X, clip.Y, clip.Width, clip.Height, GraphicsUnit.Pixel, ia);
+        var sz = ClientSize;
+        if (sz.Width < 1 || sz.Height < 1) return false;
+        if (_frame == null || _frame.Size != sz) { _frame?.Dispose(); _frame = new Dib(sz.Width, sz.Height); }
+        if (PaintBackGdi == null || !PaintBackGdi(_frame, clip))
+        {
+            using var g = Graphics.FromImage(_frame.Bmp);
+            g.SetClip(clip);
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            PaintBack(g, clip);
+        }
+        if (_uiDib != null) Dib.Blend(_frame.Hdc, clip, _uiDib.Hdc, UiAlpha);
+        if (_oldDib != null && _oldAlpha > 0.001f) Dib.Blend(_frame.Hdc, clip, _oldDib.Hdc, _oldAlpha);
+        Dib.Flush();
+        return true;
     }
 
     /// <summary>Cross-fade from what is on screen now to whatever rebuild() draws (~120 ms).</summary>
     public void CrossFade(Action rebuild, double ms = 120)
     {
         EnsureUi();
-        _old?.Dispose();
-        _old = _ui == null ? null : (Bitmap)_ui.Clone();
+        _oldDib?.Dispose();
+        _oldDib = _uiDib?.Clone();
         rebuild();
         InvalidateUi(null);
-        if (_old == null) return;
+        if (_oldDib == null) return;
         Anim.Run(ms, t => { var k = Anim.EaseOut(t); _oldAlpha = 1 - k; UiAlpha = k; Invalidate(); },
-            () => { _old?.Dispose(); _old = null; _oldAlpha = 0; UiAlpha = 1; Invalidate(); });
+            () => { _oldDib?.Dispose(); _oldDib = null; _oldAlpha = 0; UiAlpha = 1; Invalidate(); });
     }
 
     // -- input ------------------------------------------------------------------------------
@@ -446,30 +457,22 @@ public class Surface : Control
     public void PaintRects(List<Rectangle> rects)
     {
         if (rects.Count == 0 || !IsHandleCreated || !Visible) return;
-        if (_old != null || UiAlpha < 0.999f || _allDirty || !_dirty.IsEmpty(GraphicsCache)) { foreach (var r in rects) Invalidate(r); return; }
+        if (_allDirty || !_dirty.IsEmpty(GraphicsCache)) { foreach (var r in rects) Invalidate(r); return; }
         EnsureUi();
-        if (_ui == null) return;
-        using var screen = CreateGraphics();
-        foreach (var r0 in rects)
+        if (_uiDib == null) return;
+        var hdc = Dib.GetDC(Handle);
+        try
         {
-            var r = r0; r.Intersect(ClientRectangle);
-            if (r.Width <= 0 || r.Height <= 0) continue;
-            if (_back == null || _back.Width < r.Width || _back.Height < r.Height)
-            { _back?.Dispose(); _back = new Bitmap(Math.Max(r.Width, 64), Math.Max(r.Height, 64), PixelFormat.Format32bppPArgb); }
-            using (var g = Graphics.FromImage(_back))
+            foreach (var r0 in rects)
             {
-                g.CompositingQuality = CompositingQuality.HighSpeed;
-                g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                g.PixelOffsetMode = PixelOffsetMode.Half;
-                g.TranslateTransform(-r.X, -r.Y);
-                g.SetClip(r);
-                PaintBack(g, r);
-                g.DrawImage(_ui, r, r, GraphicsUnit.Pixel);
+                var r = Rectangle.Intersect(r0, ClientRectangle);
+                if (r.Width <= 0 || r.Height <= 0 || !Compose(r)) continue;
+                Dib.Copy(hdc, r, _frame.Hdc);
             }
-            screen.DrawImage(_back, r, new Rectangle(0, 0, r.Width, r.Height), GraphicsUnit.Pixel);
         }
+        finally { Dib.ReleaseDC(Handle, hdc); }
     }
-    Bitmap _back;
+
     public Func<KeyEventArgs, bool> KeyFallback = _ => false;
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -484,8 +487,8 @@ public class Surface : Control
     {
         EnsureUi();
         var r = ClientRectangle;
-        PaintBack(g, r);
-        if (_ui != null) g.DrawImage(_ui, r, r, GraphicsUnit.Pixel);
+        if (!Compose(r)) return;
+        g.DrawImage(_frame.Bmp, r, r, GraphicsUnit.Pixel);
         foreach (Control c in Controls)
             if (c.Visible)
             {

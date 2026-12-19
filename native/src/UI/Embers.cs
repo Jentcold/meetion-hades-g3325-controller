@@ -94,7 +94,8 @@ public sealed class Backdrop : IDisposable
     readonly Surface _s;
     readonly bool _glowOn, _embersOn;
     public readonly GlowState Glow = new();
-    Bitmap _scaled, _cache;
+    Bitmap _scaled; Dib _cacheDib;
+    Bitmap _cache => _cacheDib?.Bmp;
     Color _cacheCol = Color.Empty;
     Bitmap[] _dots = Array.Empty<Bitmap>();
     Color _dotCol = Color.Empty;
@@ -117,13 +118,14 @@ public sealed class Backdrop : IDisposable
     {
         _s = s; _glowOn = glow; _embersOn = embers;
         s.PaintBack = Paint;
-        s.Resize += (_, _) => { _scaled?.Dispose(); _scaled = null; _cache?.Dispose(); _cache = null; Respawn(count); };
+        s.PaintBackGdi = PaintGdi;
+        s.Resize += (_, _) => { _scaled?.Dispose(); _scaled = null; _cacheDib?.Dispose(); _cacheDib = null; Respawn(count); };
         s.VisibleChanged += (_, _) => Kick();
         _timer.Tick += (_, _) => Tick();
         Respawn(count);
     }
 
-    public void Dispose() { _timer.Dispose(); _scaled?.Dispose(); _cache?.Dispose(); foreach (var d in _dots) d.Dispose(); _ia.Dispose(); }
+    public void Dispose() { _timer.Dispose(); _scaled?.Dispose(); _cacheDib?.Dispose(); foreach (var d in _dots) d.Dispose(); _ia.Dispose(); }
 
     public bool Moving => _embersOn && Glow.Animate && _s.Visible && _s.FindForm() is { WindowState: not FormWindowState.Minimized, Visible: true };
 
@@ -262,7 +264,7 @@ public sealed class Backdrop : IDisposable
         }
         var col = Glow.Colour;
         if (_cache != null && _cache.Size == sz && (!_glowOn || !_cacheCol.IsEmpty)) return;
-        if (_cache == null || _cache.Size != sz) { _cache?.Dispose(); _cache = new Bitmap(sz.Width, sz.Height, PixelFormat.Format32bppPArgb); }
+        if (_cacheDib == null || _cacheDib.Size != sz) { _cacheDib?.Dispose(); _cacheDib = new Dib(sz.Width, sz.Height); }
         if (!_glowOn) { using var g = Graphics.FromImage(_cache); g.CompositingMode = CompositingMode.SourceCopy; g.DrawImageUnscaled(_scaled, 0, 0); }
         else Recolour(sz, col);
         _cacheCol = col; _cacheAt = _clock.Elapsed.TotalSeconds;
@@ -362,6 +364,25 @@ public sealed class Backdrop : IDisposable
 
     int _fadeFrames; double _fadeWorst;
 
+    /// <summary>The fast path: copy the cached background with GDI, then draw the embers on top.</summary>
+    bool PaintGdi(Dib frame, Rectangle clip)
+    {
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        EnsureCache();
+        if (_cacheDib == null) return false;
+        Dib.Flush();
+        Dib.Copy(frame.Hdc, clip, _cacheDib.Hdc);
+        Dib.Flush();
+        if (_embersOn && Glow.Mode != "off" && _dots.Length > 0)
+        {
+            using var g = Graphics.FromImage(frame.Bmp);
+            g.SetClip(clip);
+            PaintEmbers(g, clip);
+        }
+        if (_fadeFrames > 0) _fadeWorst = Math.Max(_fadeWorst, (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+        return true;
+    }
+
     void Paint(Graphics g, Rectangle clip)
     {
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -375,8 +396,13 @@ public sealed class Backdrop : IDisposable
         if (_cache == null) { g.Clear(Th.Bg); return; }
         var cm = g.CompositingMode;
         g.CompositingMode = CompositingMode.SourceCopy;
-        using (Perf.T("background blit")) g.DrawImage(_cache, clip, clip, GraphicsUnit.Pixel);
+        g.DrawImage(_cache, clip, clip, GraphicsUnit.Pixel);
         g.CompositingMode = cm;
+        PaintEmbers(g, clip);
+    }
+
+    void PaintEmbers(Graphics g, Rectangle clip)
+    {
         if (!_embersOn || Glow.Mode == "off" || _dots.Length == 0) return;
         float t = (float)_clock.Elapsed.TotalSeconds;
         float H = _s.ClientSize.Height;
