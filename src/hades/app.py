@@ -26,6 +26,8 @@ log = logging.getLogger("hades")
 
 # -- small, testable pieces ----------------------------------------------------
 
+FLY_W, FLY_H = 320, 440   # tray panel size
+
 UI_IDLE_S = 60   # after this long with no window on screen, the browser engine is shut down to free memory
 
 # WebView2 start-up flags: one page process, no background services the app never uses.
@@ -33,6 +35,12 @@ UI_IDLE_S = 60   # after this long with no window on screen, the browser engine 
 LEAN_BROWSER_FLAGS = ("--disable-features=ElasticOverscroll,msSmartScreenProtection,OptimizationHints,Translate,"
                       "AutofillServerCommunication,MediaRouter --renderer-process-limit=1 --disable-background-networking "
                       "--disable-component-update --disable-extensions --disable-sync --no-pings")
+
+
+def fit_size(win, w: int, h: int) -> None:
+    """pywebview shrinks a frameless window by the size of the border and title bar it doesn't have
+    (14 x 38 px here, which cut off the tray panel's button); set the size again once the page has loaded."""
+    win.events.loaded += lambda *_: win.resize(w, h)
 
 
 def lean_browser_env(env=os.environ) -> None:
@@ -284,13 +292,14 @@ class App:
 
     def _flyout_pos(self) -> tuple[int, int]:
         scr = self.webview.screens[0]
-        return scr.width - 320 - 12, scr.height - 420 - 56
+        return scr.width - FLY_W - 12, scr.height - FLY_H - 56
 
     def _create_main(self) -> None:
         w, h = window_size(self.webview.screens[0].width, self.webview.screens[0].height)
         self.main = self.webview.create_window("Hades Control", self._url("main.html"), js_api=self.api,
                                                width=w, height=h, min_size=(min(1000, w), min(620, h)), frameless=True,
                                                easy_drag=False, background_color="#0b0b0d")
+        fit_size(self.main, w, h)
         self.main.events.closing += self._main_closing
         self.main.events.closed += self._main_closed
 
@@ -428,9 +437,10 @@ class App:
             self.webview = webview
             x, y = self._flyout_pos()
             self.flyout = webview.create_window("Hades Control", self._url("flyout.html"), js_api=self.api,
-                                                width=320, height=420, x=x, y=y, frameless=True,
+                                                width=FLY_W, height=FLY_H, x=x, y=y, frameless=True,
                                                 hidden=self._want != "flyout", on_top=True, resizable=False,
                                                 easy_drag=False, background_color="#0f1012")
+            fit_size(self.flyout, FLY_W, FLY_H)
             self._flyout_shown = self._want == "flyout"
             self._flyout_shown_at = time.monotonic()
             if self._flyout_shown:

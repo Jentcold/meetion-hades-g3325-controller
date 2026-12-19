@@ -162,3 +162,21 @@ def test_idle_ui_is_shut_down_and_can_start_again():
     app._stop_ui()
     assert fly.destroyed and app.webview is None and app.flyout is None and not app._ui_needed.is_set()
     assert app._start_ui("flyout") is True and app._ui_needed.is_set() and app._want == "flyout"
+
+
+def test_frameless_windows_get_their_size_back_after_loading():
+    from hades.app import fit_size
+
+    class Ev:
+        def __init__(self): self.fns = []
+        def __iadd__(self, fn): self.fns.append(fn); return self
+
+    class Win:
+        def __init__(self): self.events = type("E", (), {})(); self.events.loaded = Ev(); self.sized = None
+        def resize(self, w, h): self.sized = (w, h)
+
+    w = Win()
+    fit_size(w, 320, 440)
+    for fn in w.events.loaded.fns:
+        fn()
+    assert w.sized == (320, 440)

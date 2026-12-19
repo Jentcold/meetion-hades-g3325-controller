@@ -190,8 +190,11 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px;
 .toast.err { border-color: var(--accent); }
 
 /* ---------- tray flyout ---------- */
-body.flyout { display: flex; flex-direction: column; padding: 14px; gap: 14px; height: 100%; border: 1px solid var(--line-strong); border-radius: 12px;
+html:has(body.flyout) { height: 100%; overflow: hidden; }
+body.flyout { display: flex; flex-direction: column; padding: 14px; gap: 14px; height: 100%; box-sizing: border-box; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 12px;
   background: #0b0b0d url(../img/bg.svg) center / cover no-repeat; }
+/* the middle scrolls if it ever runs out of room, so the Open button always stays in view */
+body.flyout .fly-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
 body.flyout .head { display: flex; align-items: center; gap: 10px; font-weight: 600; }
 body.flyout .head img { width: 22px; height: 22px; }
 body.flyout .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
