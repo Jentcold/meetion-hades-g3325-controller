@@ -70,6 +70,26 @@ def test_rules_can_match_a_browser_tab_by_title():
 def test_watcher_switches_only_on_the_matching_tab():
     from hades.autoswitch import Watcher
     seen, fg = [], ['brave.exe', 'YouTube - Brave']
-    w = Watcher(lambda: ({'brave.exe|runescape': 'mmo'}, 'normal'), seen.append, 'normal', probe=lambda: tuple(fg))
+    w = Watcher(lambda: ({'brave.exe|runescape': 'mmo'}, 'normal'), seen.append, 'normal', probe=lambda: tuple(fg), is_own=lambda: False)
     w.tick(0); assert seen == []
     fg[1] = 'RuneScape - Brave'; w.tick(1); assert seen == ['mmo']
+
+
+def test_own_window_in_front_keeps_the_game_profile():
+    """Opening the tray panel or dashboard over a game must not count as leaving the game."""
+    from hades.autoswitch import Watcher
+    fg = {"exe": "game.exe", "own": False}
+    switched = []
+    w = Watcher(lambda: ({"game.exe": "g"}, "normal"), switched.append, "normal",
+                probe=lambda: (fg["exe"], ""), is_own=lambda: fg["own"])
+    w.tick(0.0)
+    assert switched == ["g"]
+    fg.update(exe="explorer.exe")          # the tray click goes to the taskbar first
+    w.tick(0.5)
+    fg.update(exe="hadescontrol.exe", own=True)
+    for t in (1.0, 3.0, 6.0, 10.0):
+        w.tick(t)
+    assert switched == ["g"]
+    fg.update(exe="game.exe", own=False)
+    w.tick(11.0)
+    assert switched == ["g"] and w.state.current_id == "g"

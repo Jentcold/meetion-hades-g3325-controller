@@ -4,6 +4,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.wintypes as W
 import ntpath
+import os
 import threading
 import time
 from dataclasses import dataclass, replace
@@ -86,6 +87,20 @@ def foreground_window() -> tuple[str | None, str]:
         return exe, ""
 
 
+def foreground_is_own() -> bool:
+    """True when one of Hades Control's own windows (tray panel, dashboard) is in front."""
+    try:
+        u32 = ctypes.WinDLL("user32")
+        u32.GetForegroundWindow.restype = W.HWND
+        hwnd = u32.GetForegroundWindow()
+        pid = W.DWORD()
+        if hwnd:
+            u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return bool(hwnd) and pid.value == os.getpid()
+    except OSError:
+        return False
+
+
 def foreground_exe() -> str | None:
     """Lower-case exe file name of the foreground window's process, or None if it can't be read."""
     try:
@@ -116,9 +131,11 @@ class Watcher:
     """Polls the foreground process and calls on_switch(profile_id) when decide() says so."""
 
     def __init__(self, get_rules: Callable[[], tuple[dict[str, str], str]], on_switch: Callable[[str], None],
-                 initial: str, interval: float = 0.5, probe: Callable[[], object] = foreground_window):
+                 initial: str, interval: float = 0.5, probe: Callable[[], object] = foreground_window,
+                 is_own: Callable[[], bool] = foreground_is_own):
         self.state = SwitchState(current_id=initial)
         self._get_rules, self._on_switch, self._interval, self._probe = get_rules, on_switch, interval, probe
+        self._is_own = is_own
         self._lock = threading.Lock()
         self._stop = threading.Event()
 
@@ -131,6 +148,10 @@ class Watcher:
             self.state = replace(self.state, paused=paused)
 
     def tick(self, now: float | None = None) -> None:
+        if self._is_own():                   # our own panel over a game: still "in" the game
+            with self._lock:
+                self.state = replace(self.state, away_since=None)
+            return
         rules, normal = self._get_rules()
         got = self._probe()
         exe, title = got if isinstance(got, tuple) else (got, "")

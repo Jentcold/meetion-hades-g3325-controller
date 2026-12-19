@@ -34,18 +34,28 @@ def _pid_under_cursor(u32) -> int:
     return pid.value
 
 
+_wake = threading.Event()
+
+
+def wake() -> None:
+    """Call when the panel opens: the watcher sleeps (no polling at all) while the panel is closed."""
+    _wake.set()
+
+
 def watch(is_shown: Callable[[], bool], shown_at: Callable[[], float], close: Callable[[], None]) -> None:
-    """Poll every 30 ms on a daemon thread; cheap enough to run for the app's lifetime."""
+    """Poll the mouse buttons every 30 ms on a daemon thread, only while the panel is open."""
     def loop() -> None:
         u32 = ctypes.WinDLL("user32")
         u32.WindowFromPoint.argtypes = [W.POINT]
         u32.WindowFromPoint.restype = W.HWND
         own, prev = os.getpid(), False
         while True:
-            time.sleep(0.03)
             if not is_shown():
                 prev = False
+                _wake.wait()                         # asleep until the panel opens
+                _wake.clear()
                 continue
+            time.sleep(0.03)
             down = any(u32.GetAsyncKeyState(vk) & 0x8000 for vk in VK_BUTTONS)
             if down and not prev and is_outside_click(prev, down, _pid_under_cursor(u32), own,
                                                       time.monotonic() - shown_at()):

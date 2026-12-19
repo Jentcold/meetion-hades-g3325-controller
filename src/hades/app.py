@@ -26,6 +26,20 @@ log = logging.getLogger("hades")
 
 # -- small, testable pieces ----------------------------------------------------
 
+UI_IDLE_S = 60   # after this long with no window on screen, the browser engine is shut down to free memory
+
+# WebView2 start-up flags: one page process, no background services the app never uses.
+# (Software drawing was tried: less memory but several times the CPU while the background moves.)
+LEAN_BROWSER_FLAGS = ("--disable-features=ElasticOverscroll,msSmartScreenProtection,OptimizationHints,Translate,"
+                      "AutofillServerCommunication,MediaRouter --renderer-process-limit=1 --disable-background-networking "
+                      "--disable-component-update --disable-extensions --disable-sync --no-pings")
+
+
+def lean_browser_env(env=os.environ) -> None:
+    """WebView2 reads this variable in place of the flags pywebview sets; a value already set wins."""
+    env.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", LEAN_BROWSER_FLAGS)
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="HadesControl")
     p.add_argument("--tray", action="store_true", help="start in the tray (the default; used by autostart)")
@@ -158,6 +172,7 @@ class App:
 
         self.webview = None                               # imported on first use: keeps the tray light
         self._ui_needed = threading.Event()
+        self._ui_lock = threading.RLock()
         self._want = None                                 # what to show when the UI first starts
         self.dir = data_dir(args.data_dir)
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -259,12 +274,13 @@ class App:
 
     def _start_ui(self, want: str) -> bool:
         """Ask the main thread to start the UI; returns False if it was already running."""
-        if self.webview is not None:
-            return False
-        if not self._ui_needed.is_set():
-            self._want = want
-            self._ui_needed.set()
-        return True
+        with self._ui_lock:
+            if self.webview is not None:
+                return False
+            if not self._ui_needed.is_set():
+                self._want = want
+                self._ui_needed.set()
+            return True
 
     def _flyout_pos(self) -> tuple[int, int]:
         scr = self.webview.screens[0]
@@ -276,6 +292,7 @@ class App:
                                                width=w, height=h, min_size=(min(1000, w), min(620, h)), frameless=True,
                                                easy_drag=False, background_color="#0b0b0d")
         self.main.events.closing += self._main_closing
+        self.main.events.closed += self._main_closed
 
     def open_main(self) -> None:
         if self._start_ui("main"):
@@ -303,17 +320,18 @@ class App:
 
     def win_close(self) -> None:
         if self.main is not None:
-            self.main.hide()                             # back to the tray
+            self.main.destroy()                          # back to the tray; frees the window's browser memory
 
     def _main_closing(self):
-        if self.quitting:
-            return True
-        self.main.hide()                                 # keep it for a fast reopen
-        return False
+        return True                                      # let it close; reopening builds a new window (about a second)
+
+    def _main_closed(self):
+        self.main, self._maximized = None, False
 
     def toggle_flyout(self) -> None:
         if self._start_ui("flyout") or self.flyout is None:
             return
+        from . import clickaway
         from .clickaway import reopen_blocked
         if self._flyout_shown:
             self.hide_flyout()
@@ -324,6 +342,7 @@ class App:
         self._flyout_shown_at = time.monotonic()
         self.flyout.show()
         self._flyout_shown = True
+        clickaway.wake()
         self.refresh_windows()
 
     def hide_flyout(self) -> None:
@@ -389,23 +408,66 @@ class App:
         clickaway.watch(lambda: self._flyout_shown, lambda: self._flyout_shown_at, self._click_away)
         if self.open_at_start:
             self._start_ui("main")
-        self._ui_needed.wait()                           # the tray runs on its own; wait until a window is wanted
-        if self.quitting:
-            os._exit(0)
+        threading.Thread(target=self._idle_watch, daemon=True, name="hades-ui-idle").start()
+        while True:
+            self._ui_needed.wait()                       # the tray runs on its own; wait until a window is wanted
+            if self.quitting:
+                os._exit(0)
+            self._run_ui()
+            if self.quitting:
+                os._exit(0)
+            log.info("windows closed; browser engine shut down")
+
+    def _run_ui(self) -> None:
+        """Start the browser engine with the tray panel (and the dashboard if wanted); returns when every
+        window is gone, so the tray goes back to using almost no memory."""
+        lean_browser_env()
         import webview
-        self.webview = webview
-        x, y = self._flyout_pos()
-        self.flyout = webview.create_window("Hades Control", self._url("flyout.html"), js_api=self.api,
-                                            width=320, height=420, x=x, y=y, frameless=True,
-                                            hidden=self._want != "flyout", on_top=True, resizable=False,
-                                            background_color="#0f1012")
-        self._flyout_shown = self._want == "flyout"
-        self._flyout_shown_at = time.monotonic()
-        if self._want == "main":
-            self._create_main()
+        from . import clickaway
+        with self._ui_lock:
+            self.webview = webview
+            x, y = self._flyout_pos()
+            self.flyout = webview.create_window("Hades Control", self._url("flyout.html"), js_api=self.api,
+                                                width=320, height=420, x=x, y=y, frameless=True,
+                                                hidden=self._want != "flyout", on_top=True, resizable=False,
+                                                easy_drag=False, background_color="#0f1012")
+            self._flyout_shown = self._want == "flyout"
+            self._flyout_shown_at = time.monotonic()
+            if self._flyout_shown:
+                clickaway.wake()
+            if self._want == "main":
+                self._create_main()
         webview.start(gui="edgechromium", private_mode=False, storage_path=str(self.dir / "webview"),
                       http_server=True)          # keeps small UI memory such as recent colours
-        os._exit(0)
+
+    def _ui_idle(self) -> bool:
+        return self.webview is not None and self.main is None and not self._flyout_shown
+
+    def _idle_watch(self) -> None:
+        """Shut the browser engine down once nothing has been on screen for UI_IDLE_S."""
+        since = None
+        while not self.quitting:
+            time.sleep(5)
+            if not self._ui_idle():
+                since = None
+            elif since is None:
+                since = time.monotonic()
+            elif time.monotonic() - since >= UI_IDLE_S:
+                since = None
+                self._stop_ui()
+
+    def _stop_ui(self) -> None:
+        with self._ui_lock:
+            if not self._ui_idle():
+                return
+            wins = [w for w in (self.flyout, self.main) if w is not None]
+            self.webview, self.flyout, self.main, self._flyout_shown = None, None, None, False
+            self._ui_needed.clear()                      # the next tray click or shortcut starts it again
+        for w in wins:
+            try:
+                w.destroy()
+            except Exception:
+                log.exception("closing a window")
 
 
 def _setup_logging(path: Path) -> None:

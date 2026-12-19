@@ -107,3 +107,58 @@ def test_settings_keep_the_shortcut_as_text(tmp_path):
     s = Settings(tmp_path / 'settings.json')
     s.set('tray_hotkey', 'ctrl+shift+f9')
     assert Settings(tmp_path / 'settings.json').data['tray_hotkey'] == 'ctrl+shift+f9'
+
+
+def test_closing_the_dashboard_frees_it():
+    """Closing the dashboard destroys its window (frees its browser memory); reopening makes a new one."""
+    from hades.app import App
+
+    class Win:
+        destroyed = False
+        def destroy(self): self.destroyed = True
+        def hide(self): raise AssertionError("closing must not just hide the window")
+
+    app = App.__new__(App)
+    app.main, app.quitting, app._maximized = Win(), False, False
+    w = app.main
+    app.win_close()
+    assert w.destroyed
+    assert app._main_closing() is True
+    app._main_closed()
+    assert app.main is None
+
+
+def test_lean_browser_flags_are_set_unless_overridden(monkeypatch):
+    from hades.app import lean_browser_env
+    monkeypatch.delenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", raising=False)
+    env = {}
+    lean_browser_env(env)
+    flags = env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"]
+    assert "ElasticOverscroll" in flags and "--renderer-process-limit=1" in flags and "--disable-gpu" not in flags
+    env = {"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--mine"}
+    lean_browser_env(env)
+    assert env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] == "--mine"
+
+
+def test_idle_ui_is_shut_down_and_can_start_again():
+    """With nothing on screen the browser engine is shut down; the next request starts it again."""
+    import threading
+    from hades.app import App
+
+    class Win:
+        destroyed = False
+        def destroy(self): self.destroyed = True
+
+    app = App.__new__(App)
+    app._ui_lock, app._ui_needed = threading.RLock(), threading.Event()
+    app._ui_needed.set()
+    app.webview, app.flyout, app.main, app._flyout_shown = object(), Win(), None, True
+    assert not app._ui_idle()                     # tray panel on screen
+    app._stop_ui()
+    assert app.webview is not None
+    app._flyout_shown = False
+    fly = app.flyout
+    assert app._ui_idle()
+    app._stop_ui()
+    assert fly.destroyed and app.webview is None and app.flyout is None and not app._ui_needed.is_set()
+    assert app._start_ui("flyout") is True and app._ui_needed.is_set() and app._want == "flyout"
