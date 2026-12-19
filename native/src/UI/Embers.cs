@@ -165,7 +165,12 @@ public sealed class Backdrop : IDisposable
         foreach (var p in _ps) { p.Y -= p.Vy * (float)dt; if (p.Y < p.Top) Spawn(p, false); }
         Glow.Step(dt, now);
         var c = Glow.Colour;
-        if (_glowOn && (Far(c, _cacheCol, 10) && now - _cacheAt > 0.15 || Far(c, _cacheCol, 2) && now - _cacheAt > 0.4))
+        // a big colour move (profile switch, colour cycle) is redrawn every frame at 30 fps so the fade is smooth;
+        // a slow drift (breathing) only every 0.4 s, which keeps idle use low
+        bool fast = _glowOn && Far(c, _cacheCol, 5);
+        int want = fast ? 33 : 50;
+        if (_timer.Interval != want) _timer.Interval = want;
+        if (fast || _glowOn && Far(c, _cacheCol, 2) && now - _cacheAt > 0.4)
         {
             _cacheCol = Color.Empty;   // rebuild on the next paint: the whole window changes
             _s.Invalidate();

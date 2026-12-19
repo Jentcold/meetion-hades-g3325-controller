@@ -263,6 +263,19 @@ public class Surface : Control
         g.DrawImage(bmp, new Rectangle(r.X, (int)(r.Y + dy), r.Width, r.Height), 0, 0, r.Width, r.Height, GraphicsUnit.Pixel, ia);
     }
 
+    /// <summary>Off-screen checks: paint exactly as WM_PAINT does, through Windows' double buffer.</summary>
+    public double TestScreenPaint()
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        using (var wg = CreateGraphics())
+        using (var buf = BufferedGraphicsManager.Current.Allocate(wg, ClientRectangle))
+        {
+            OnPaint(new PaintEventArgs(buf.Graphics, ClientRectangle));
+            buf.Render(wg);
+        }
+        return sw.Elapsed.TotalMilliseconds;
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         using var _t = Perf.T($"paint {e.ClipRectangle.Width}x{e.ClipRectangle.Height}");

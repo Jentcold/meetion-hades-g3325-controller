@@ -40,6 +40,19 @@ public static class Shot
                 case "wheel": { var a = arg.Split(','); surface.TestWheel(new Point(int.Parse(a[0]), int.Parse(a[1])), int.Parse(a[2])); break; }
                 case "key": surface.TestKey((Keys)Enum.Parse(typeof(Keys), arg, true)); break;
                 case "wait": Pump(int.Parse(arg)); break;
+                case "switchbench":
+                {
+                    // a profile switch: rebuild, then the glow moves to the new colour while the window repaints
+                    var back = (form as Dashboard)?.Back;
+                    var times = new System.Collections.Generic.List<string>();
+                    times.Add($"first {surface.TestScreenPaint():0}");
+                    for (int i = 0; i < 6; i++) { back?.ForceRecolour(); times.Add($"{surface.TestScreenPaint():0}"); }
+                    var sw0 = System.Diagnostics.Stopwatch.StartNew(); (form as Dashboard)?.Rebuild(); var rb = sw0.Elapsed.TotalMilliseconds;
+                    times.Add($"rebuild {rb:0} then {surface.TestScreenPaint():0}");
+                    for (int i = 0; i < 3; i++) times.Add($"same {surface.TestScreenPaint():0}");
+                    app.Log("switchbench ms: " + string.Join(", ", times));
+                }
+                break;
                 case "bench":
                 {
                     // time full-window repaints the way the screen gets them (background + embers + UI layer)
