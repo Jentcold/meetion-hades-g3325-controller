@@ -27,39 +27,42 @@ lives quietly in the tray, and switches profiles by itself when a game is in fro
 
 ## Download
 
-Get `HadesControl.exe` from [Releases](../../releases). It is a single file; run it and it appears in the
-tray. Settings are kept in `%APPDATA%\HadesControl`. "Start with Windows" is in Settings.
+Get `HadesControl.exe` from [Releases](../../releases). It is a single 0.8 MB file with nothing to install
+(it uses the .NET Framework 4.8 that comes with Windows); run it and it appears in the tray. Settings are
+kept in `%APPDATA%\HadesControl`. "Start with Windows" is in Settings.
 
 The first time, the app shows a banner and changes nothing on the mouse until you click
 **Start using Hades Control**.
 
 ## Build from source
 
-Requires Windows 10/11 and Python 3.13.
+Requires Windows 10/11 and the .NET 8 SDK (only its C# compiler is used; the app targets the built-in
+.NET Framework 4.8).
 
 ```powershell
-python -m pip install -e ".[dev]"
-python -m pytest
-node --test tests/ui/sliders.test.mjs tests/ui/glow.test.mjs tests/ui/colorpick.test.mjs
-python -m hades --open --dry-run     # run without touching the mouse (commands go to the log)
-pyinstaller packaging/hades.spec     # builds dist/HadesControl.exe
+native\build.ps1 -Test     # build and run the tests
+native\build.ps1           # builds native\bin\HadesControlNative.exe
+native\install.ps1         # copies it to %LOCALAPPDATA%\Programs\Hades Control and adds a Start menu entry
 ```
+
+`HadesControlNative.exe --dry-run --open` runs without touching the mouse (commands go to the log).
+The artwork in `native/art/out` is made by `native/art/make_art.py` (Python + Pillow) from `native/art/src`.
 
 ## How it works
 
 The mouse (USB `04D9:A09F`, a Holtek controller) takes 8-byte commands as HID feature reports on
 interface 2, scrambled with a fixed key, and bulk data (colours, DPI table, key matrix, macros) as
-32-byte output reports. `src/hades/protocol.py` builds them; `src/hades/device.py` only lets through a
+32-byte output reports. `native/src/Protocol.cs` builds them; `native/src/Device.cs` only lets through a
 fixed list of known commands and spaces them ~130 ms apart. [`docs/protocol.md`](docs/protocol.md)
 describes the format.
 
 | Folder | What's in it |
 |---|---|
-| `src/hades/` | protocol, HID transport, device worker, profiles, macros, auto-switching, tray app |
-| `ui/` | the window and tray panel (HTML/CSS/JS shown with pywebview) |
-| `tests/` | Python and JS tests; `fixtures/vendor` holds sample profile files from the original app |
-| `tools/` | `probe.py` sends one command for testing; image helpers |
-| `packaging/` | PyInstaller spec |
+| `native/src/` | protocol, HID transport, device worker, profiles, macros, auto-switching |
+| `native/src/UI/` | the window and tray panel (WinForms + GDI+, drawn by hand) |
+| `native/src/App/` | tray app, start-up, off-screen check mode |
+| `native/tests/` | tests (own small runner) |
+| `native/art/` | pre-rendered pictures embedded in the exe |
 
 ## Status
 

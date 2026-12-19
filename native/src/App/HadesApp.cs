@@ -1,5 +1,5 @@
 // The app: tray icon and menu, the tray panel, the dashboard (made on first use and freed when closed),
-// background services, the system-wide shortcut. Port of src/hades/app.py.
+// background services, the system-wide shortcut.
 using System;
 using System.Collections.Generic;
 using System.Drawing;

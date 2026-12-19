@@ -1,7 +1,7 @@
 """Pre-render the artwork the native app only places at run time (anything costly to draw live).
 
 Run from the repo root:  python native/art/make_art.py   -> native/art/out/*.png, app.ico
-Sources: ui/img (mouse photo, icon) and the shapes of ui/img/bg.svg and ui/img/meetion-m.svg, redrawn with PIL.
+Sources: art/src (mouse photo, icon) and the shapes of art/src/bg.svg and art/src/meetion-m.svg, redrawn with PIL.
 Colour-changing art (glow, embers, mouse glow) is white; the app tints it to the mouse lighting.
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[2]
-SRC = ROOT / "ui" / "img"
+SRC = Path(__file__).resolve().parent / "src"
 OUT = Path(__file__).resolve().parent / "out"
 
 

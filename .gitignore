@@ -1,8 +1,3 @@
 .superpowers/
-__pycache__/
-*.pyc
-build/
-dist/
-.pytest_cache/
-build_log.txt
 native/bin/
+__pycache__/
