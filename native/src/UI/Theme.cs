@@ -1,6 +1,7 @@
-// Colours, fonts, sizes and drawing helpers: the same dark ember theme as ui/css/theme.css.
+﻿// Colours, fonts, sizes and drawing helpers: the same dark ember theme as ui/css/theme.css.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -170,9 +171,9 @@ public static class Th
     {
         int pad = shadow ? (int)Math.Ceiling(Art.CardShadowPad * S) : 2;
         var key = ((int)Math.Round(r.Width), (int)Math.Round(r.Height), rad, strong, shadow, S);
+        _cardsUsed.Add(key);
         if (!_cards.TryGetValue(key, out var bmp))
         {
-            if (_cards.Count > 48) { foreach (var b in _cards.Values) b.Dispose(); _cards.Clear(); }
             bmp = new Bitmap(key.Item1 + pad * 2, key.Item2 + pad * 2, PixelFormat.Format32bppPArgb);
             using (var bg = Graphics.FromImage(bmp)) { HQ(bg); CardDraw(bg, new RectangleF(pad, pad, key.Item1, key.Item2), rad, strong, shadow); }
             _cards[key] = bmp;
@@ -183,6 +184,14 @@ public static class Th
         g.InterpolationMode = im;
     }
     static readonly Dictionary<(int, int, float, bool, bool, float), Bitmap> _cards = new();
+    static readonly HashSet<(int, int, float, bool, bool, float)> _cardsUsed = new();
+
+    /// <summary>Called on every page rebuild: forget card pictures that were not drawn since the last one.</summary>
+    public static void SweepCards()
+    {
+        foreach (var k in _cards.Keys.Where(k => !_cardsUsed.Contains(k)).ToList()) { _cards[k].Dispose(); _cards.Remove(k); }
+        _cardsUsed.Clear();
+    }
 
     static void CardDraw(Graphics g, RectangleF r, float rad, bool strong, bool shadow)
     {
@@ -294,7 +303,7 @@ public static class Art
 public static class Perf
 {
     public static Action<string> Log = _ => { };
-    public static double LimitMs = 40;
+    public static double LimitMs = 20;
     public readonly struct Timer : IDisposable
     {
         readonly string _name; readonly long _t0;

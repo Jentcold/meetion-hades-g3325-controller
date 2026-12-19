@@ -34,12 +34,12 @@ public sealed class GlowState
         if (!Animate) { Mode = "still"; return restart; }
         if (e == null || e.Name.Equals("off", StringComparison.OrdinalIgnoreCase)) { Mode = "off"; return restart; }
         if (e.Name.Equals("static", StringComparison.OrdinalIgnoreCase)) { Mode = "colors"; List = new() { D(lt.Colors[0]) }; Idx = 0; return restart; }
-        if (!e.UsesColors) { Mode = "rainbow"; if (restart) T0 = now; return restart; }
+        if (!e.UsesColors) { Mode = "rainbow"; if (restart) { T0 = now; StartFade(now); } return restart; }
         var cols = lt.SameColor ? new List<double[]> { D(lt.Colors[0]) } : Effects.ColorSlots.Select(i => D(lt.Colors[i])).ToList();
         Mode = "colors"; List = cols.Count > 0 ? cols : new() { (double[])Theme.Clone() };
         if (List.All(c => c.SequenceEqual(List[0]))) List = new() { List[0] };
         Idx %= List.Count;
-        if (restart) { Idx = 0; Held = 0; Cur = (double[])List[0].Clone(); }
+        if (restart) { Idx = 0; Held = 0; StartFade(now); }
         return restart;
     }
     static double[] D(int[] c) => new double[] { c[0], c[1], c[2] };
@@ -57,8 +57,22 @@ public sealed class GlowState
         _ => List[Idx],
     };
 
+    // A new profile or lighting fades over from the old colour instead of jumping (purely cosmetic, so take it slow)
+    public const double FadeSeconds = 1.6;
+    double[] _fadeFrom; double _fadeAt;
+    public bool Fading => _fadeFrom != null;
+    void StartFade(double now) { _fadeFrom = (double[])Cur.Clone(); _fadeAt = now; }
+
     public double[] Step(double dt, double t)
     {
+        if (_fadeFrom != null)
+        {
+            double p = Math.Min(1, (t - _fadeAt) / FadeSeconds), e = p * p * (3 - 2 * p);   // smoothstep
+            var to = Target(t);
+            for (int i = 0; i < 3; i++) Cur[i] = _fadeFrom[i] + (to[i] - _fadeFrom[i]) * e;
+            if (p >= 1) _fadeFrom = null;
+            return Cur;
+        }
         if (Mode == "colors")
         {
             Held += dt;
@@ -167,7 +181,9 @@ public sealed class Backdrop : IDisposable
         var c = Glow.Colour;
         // a big colour move (profile switch, colour cycle) is redrawn every frame at 30 fps so the fade is smooth;
         // a slow drift (breathing) only every 0.4 s, which keeps idle use low
-        bool fast = _glowOn && Far(c, _cacheCol, 5);
+        bool fast = _glowOn && (Glow.Fading || Far(c, _cacheCol, 5));
+        if (Glow.Fading) _fadeFrames++;
+        else if (_fadeFrames > 0) { Perf.Log($"glow fade: {_fadeFrames} frames, slowest paint {_fadeWorst:0} ms"); _fadeFrames = 0; _fadeWorst = 0; }
         int want = fast ? 33 : 50;
         if (_timer.Interval != want) _timer.Interval = want;
         if (fast || _glowOn && Far(c, _cacheCol, 2) && now - _cacheAt > 0.4)
@@ -230,6 +246,7 @@ public sealed class Backdrop : IDisposable
         if (sz.Width < 1 || sz.Height < 1) return;
         if (_scaled == null || _scaled.Size != sz)
         {
+            using var _t0 = Perf.T("scale background");
             _scaled?.Dispose();
             _scaled = new Bitmap(sz.Width, sz.Height, PixelFormat.Format32bppPArgb);
             using var g = Graphics.FromImage(_scaled);
@@ -261,19 +278,19 @@ public sealed class Backdrop : IDisposable
 
     // The glow is blended in by hand: the background's pixels and the glow's stretched shape are kept as
     // plain arrays, so a new colour costs one pass over the pixels instead of a stretched GDI+ draw.
-    byte[] _bgPx, _alpha, _out;
+    byte[] _bgPx, _alpha;
     int[] _rowL, _rowR;
     int _stride;
 
     void PrepareGlow(Size sz)
     {
+        using var _t = Perf.T("prepare glow");
         var rect = new Rectangle(Point.Empty, sz);
         var bd = _scaled.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
         _stride = bd.Stride;
         _bgPx = new byte[_stride * sz.Height];
         System.Runtime.InteropServices.Marshal.Copy(bd.Scan0, _bgPx, 0, _bgPx.Length);
         _scaled.UnlockBits(bd);
-        _out = new byte[_bgPx.Length];
         using var mask = new Bitmap(sz.Width, sz.Height, PixelFormat.Format32bppArgb);
         using (var g = Graphics.FromImage(mask))
         {
@@ -343,13 +360,22 @@ public sealed class Backdrop : IDisposable
         return Color.FromArgb(S(c.R), S(c.G), S(c.B));
     }
 
+    int _fadeFrames; double _fadeWorst;
+
     void Paint(Graphics g, Rectangle clip)
+    {
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        PaintInner(g, clip);
+        if (_fadeFrames > 0) _fadeWorst = Math.Max(_fadeWorst, (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+    }
+
+    void PaintInner(Graphics g, Rectangle clip)
     {
         EnsureCache();
         if (_cache == null) { g.Clear(Th.Bg); return; }
         var cm = g.CompositingMode;
         g.CompositingMode = CompositingMode.SourceCopy;
-        g.DrawImage(_cache, clip, clip, GraphicsUnit.Pixel);
+        using (Perf.T("background blit")) g.DrawImage(_cache, clip, clip, GraphicsUnit.Pixel);
         g.CompositingMode = cm;
         if (!_embersOn || Glow.Mode == "off" || _dots.Length == 0) return;
         float t = (float)_clock.Elapsed.TotalSeconds;

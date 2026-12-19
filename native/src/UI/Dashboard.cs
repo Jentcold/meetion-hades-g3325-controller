@@ -249,6 +249,7 @@ public sealed class Dashboard : Form
         if (ActiveControl is TextBox tb && tb.Focused) { _rebuildWanted = true; tb.LostFocus -= LateRebuild; tb.LostFocus += LateRebuild; return; }
         _rebuildWanted = false;
         using var _t = Perf.T("rebuild " + PageName);
+        Th.SweepCards();
         var keepY = _main?.Y ?? 0;
         DpiFollowed = null;                       // the old page's sliders are gone
         PageKey = null;

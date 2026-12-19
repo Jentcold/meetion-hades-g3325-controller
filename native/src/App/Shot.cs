@@ -40,6 +40,7 @@ public static class Shot
                 case "wheel": { var a = arg.Split(','); surface.TestWheel(new Point(int.Parse(a[0]), int.Parse(a[1])), int.Parse(a[2])); break; }
                 case "key": surface.TestKey((Keys)Enum.Parse(typeof(Keys), arg, true)); break;
                 case "wait": Pump(int.Parse(arg)); break;
+                case "perf": Perf.LimitMs = double.Parse(arg); break;
                 case "switchbench":
                 {
                     // a profile switch: rebuild, then the glow moves to the new colour while the window repaints
