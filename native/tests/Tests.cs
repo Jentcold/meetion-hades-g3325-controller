@@ -1,5 +1,5 @@
 // A tiny test runner (no NuGet needed). Run: native/build.ps1 -Test
-// Byte tests compare against native/fixtures/packets.json, written by the Python app's own code.
+// Byte tests compare against native/fixtures/packets.json, written by the (now removed) Python version's own code.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -186,7 +186,7 @@ public static class ByteTests
 
     public static void TestVendorImport()
     {
-        var got = ProfileData.ImportVendor(Path.Combine(Runner.Root, "tests", "fixtures", "vendor"));
+        var got = ProfileData.ImportVendor(Path.Combine(Runner.Root, "native", "tests", "fixtures", "vendor"));
         var want = A("vendor_import").Select(Json.Obj).ToList();
         T.Eq(want.Count, got.Count, "vendor profile count");
         var packets = A("vendor_packets");
