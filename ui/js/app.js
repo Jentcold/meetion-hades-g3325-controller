@@ -1,7 +1,7 @@
 // Main window shell: waits for the Python bridge, keeps the state, draws the top bar and routes between pages.
 import { PAGES, h, followDpi } from './pages.js';
 import { toast } from './toast.js';
-import { startEmbers, setGlow } from './embers.js';
+import { startEmbers, setGlow, setAnimate } from './embers.js';
 
 const $ = (s) => document.querySelector(s);
 const PAGE_NAMES = { home: '', buttons: 'Buttons', macros: 'Macros', lighting: 'Lighting', settings: 'Settings' };
@@ -24,7 +24,7 @@ export const ctx = {
 };
 
 // The background glow and embers follow the saved lighting of the active profile.
-const syncGlow = () => { if (ctx.state) setGlow(ctx.active().lighting, ctx.state.effects, ctx.state.color_slots, ctx.state.light_timing); };
+const syncGlow = () => { if (ctx.state) setAnimate(ctx.state.settings?.animate_bg); if (ctx.state) setGlow(ctx.active().lighting, ctx.state.effects, ctx.state.color_slots, ctx.state.light_timing); };
 
 function render() {
   document.querySelectorAll('#menu button[data-page]').forEach((b) => b.classList.toggle('on', b.dataset.page === ctx.page));

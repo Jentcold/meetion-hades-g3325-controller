@@ -1,7 +1,7 @@
 // Animated embers behind the app: they rise from the glow under the mouse, sway, flicker and fade.
 // The glow and the embers take the colour of the saved mouse lighting (setGlow).
 // Cheap: one canvas, ~60 dots, 30 fps, paused while the window is hidden; still for reduced motion.
-const glow = { mode: 'colors', list: [[232, 70, 44]], cur: [232, 70, 44], idx: 0, held: 0, hold: 4, hue: 24 };
+const glow = { animate: true, mode: 'colors', list: [[232, 70, 44]], cur: [232, 70, 44], idx: 0, held: 0, hold: 4, hue: 24 };
 const OFF = [70, 70, 78];
 // Seconds per colour. The mouse can't report its lights, so the owner measures one speed of an effect
 // by tapping (Lighting page); the effect's speed byte scales it to the other speeds. Unmeasured
@@ -9,11 +9,15 @@ const OFF = [70, 70, 78];
 export function holdSeconds(effect, speed, measured) {
   const v = effect?.speed_values || [];
   const at = (s) => v[Math.max(0, Math.min(s, v.length - 1))] || 1;
-  if (measured && v.length) return measured.seconds * at(speed) / at(measured.speed);
+  if (measured && !v.length) return measured.seconds;
+  if (measured) return measured.seconds * at(speed) / at(measured.speed);
   return v.length ? at(speed) * 0.12 : 2;
 }
 
 // lighting: the active profile's saved lighting; effects: the effect table from the app state
+// Settings switch: off = theme colour, embers stand still.
+export function setAnimate(on) { glow.animate = on !== false; }
+
 export function setGlow(lighting, effects, slots = [0, 1, 2, 3, 4, 5, 6, 7], timing = {}) {
   const e = effects?.[lighting?.effect];
   const sig = JSON.stringify(lighting);
@@ -21,7 +25,9 @@ export function setGlow(lighting, effects, slots = [0, 1, 2, 3, 4, 5, 6, 7], tim
   glow.sig = sig;
   const hold = Math.max(0.08, holdSeconds(e, lighting?.speed ?? 2, timing?.[String(lighting?.effect)]));
   glow.hold = hold; glow.hue = 360 / (hold * 8);
+  if (!glow.animate) { glow.mode = 'still'; return; }
   if (!e || /^off$/i.test(e.name)) { glow.mode = 'off'; return; }
+  if (/^static$/i.test(e.name)) { glow.mode = 'colors'; glow.list = [lighting.colors[0]]; glow.idx = 0; return; }   // Static doesn't change
   if (!e.uses_colors) { glow.mode = 'rainbow'; if (restart) glow.t0 = performance.now() / 1000; return; }   // effects with the mouse's built-in colours
   const cols = lighting.same_color ? [lighting.colors[0]] : slots.map((i) => lighting.colors[i]);
   // keep the mouse's order (repeats included) so the background steps through the same sequence
@@ -38,6 +44,7 @@ function hsl(h) {                                   // hue 0..360 -> rgb at full
 function stepGlow(dt, t) {
   let target;
   if (glow.mode === 'off') target = OFF;
+  else if (glow.mode === 'still') target = [232, 70, 44];
   else if (glow.mode === 'rainbow') target = hsl(((t - (glow.t0 || 0)) * glow.hue) % 360);
   else {
     glow.held += dt;
@@ -104,7 +111,7 @@ export function startEmbers(count = 60) {
     requestAnimationFrame(tick);
     if (document.hidden || now - last < 33) return;
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
-    for (const p of ps) { p.y -= p.vy * dt; if (p.y < p.top) spawn(p, false); }
+    if (glow.animate) for (const p of ps) { p.y -= p.vy * dt; if (p.y < p.top) spawn(p, false); }
     stepGlow(dt, now / 1000);
     draw(now / 1000);
   };

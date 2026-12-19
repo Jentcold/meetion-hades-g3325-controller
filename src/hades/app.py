@@ -44,7 +44,8 @@ def data_dir(override: str | None) -> Path:
 
 
 class Settings:
-    DEFAULTS = {"autostart": False, "dry_run": False, "first_write_ok": False, "tray_hotkey": HOTKEY}
+    DEFAULTS = {"autostart": False, "dry_run": False, "first_write_ok": False, "tray_hotkey": HOTKEY,
+                "animate_bg": True}
 
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -187,11 +188,9 @@ class App:
             store.save(self.api._st)                       # keep the first-run import
         self.watcher = Watcher(self.api.game_rules, self._auto_switch, self.api._st.active_id)
 
-        def arrived() -> None:
-            log.info("mouse connected; applying the active profile")
-            if self.settings.data["first_write_ok"]:
-                self.api.apply_active()
-        self.presence = services.PresenceMonitor(self._probe, arrived)
+        self.presence = services.PresenceMonitor(self._probe, self._resend_all)
+        self.device.on_gone = self.presence.rearm      # a failed write is redone on the next check
+        self._vendor_was = False
         self.main = None
         self.flyout = None
         self._flyout_shown = False
@@ -203,9 +202,20 @@ class App:
         self.quitting = False
         self.open_at_start = args.open
 
+    def _resend_all(self) -> None:
+        log.info("mouse ready; sending the active profile and macros")
+        if self.settings.data["first_write_ok"]:
+            self.api.apply_active()
+            self.api.upload_all_macros()
+
     def _probe(self) -> bool:
+        from . import services
         from .transport import is_present
         self._present = is_present()
+        vendor = services.vendor_running()
+        if self._vendor_was and not vendor and self._present:
+            self._resend_all()                       # the MeeTion app closed: put our settings back
+        self._vendor_was = vendor
         return self._present
 
     # settings and switching

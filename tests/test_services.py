@@ -83,3 +83,13 @@ def test_windowed_programs_real_call():
     from hades.services import windowed_programs
     progs = windowed_programs()
     assert isinstance(progs, list) and all({"exe", "title", "kind"} <= set(p) for p in progs)
+
+
+def test_presence_rearm_reapplies_on_next_tick():
+    calls = []
+    m = PresenceMonitor(lambda: True, lambda: calls.append(1), wall=lambda: 0.0)
+    m.tick(); m.tick()
+    assert calls == [1]
+    m.rearm()                       # a write failed while the mouse stayed connected
+    m.tick()
+    assert calls == [1, 1]

@@ -254,18 +254,17 @@ function lightingControls(ctx, compact = false) {
 function lighting(root, ctx) {
   root.append(...header('Lighting', 'Pick an effect and the colours it uses.'));
   const c = lightingControls(ctx);
-  const saved = ctx.active().lighting, e = ctx.state.effects[saved.effect];
-  const t = ctx.state.light_timing?.[String(saved.effect)];
-  const timing = e?.uses_speed && h('div', { class: 'card' }, h('h2', {}, 'Background timing'),
-    h('p', { class: 'hint', style: 'margin:0 0 12px' }, t ? `Measured for ${e.name}: about ${t.seconds.toFixed(2)} s per colour. Measure again if the background drifts.`
-      : `The app can't see your mouse's lights, so the background guesses how fast ${e.name} changes colour. Measure it once to match.`),
-    h('button', { class: 'btn', onclick: () => openTimingCard(ctx) }, t ? 'Measure again' : 'Measure the speed'));
-  root.append(h('div', { class: 'card' }, h('h2', {}, 'Effect'), ...c.effect), h('div', { class: 'card' }, h('h2', {}, 'Effect colours'), ...c.colours), timing || '', c.actions);
+  root.append(h('div', { class: 'card' }, h('h2', {}, 'Effect'), ...c.effect), h('div', { class: 'card' }, h('h2', {}, 'Effect colours'), ...c.colours), c.actions);
 }
 
 // Tap along with the mouse: each tap marks a colour change; the median gap is the time per colour.
-function openTimingCard(ctx) {
-  const lt = ctx.active().lighting, e = ctx.state.effects[lt.effect];
+// The chosen effect is shown on the mouse (not saved) while measuring; closing puts the saved lighting back.
+export const ANIMATED = (e) => !/^(static|off)$/i.test(e.name);
+function openTimingCard(ctx, effect, onDone) {
+  const saved = ctx.active().lighting;
+  const lt = { ...structuredClone(saved), effect, speed: saved.effect === effect ? saved.speed : 2 };
+  const e = ctx.state.effects[effect];
+  ctx.api.preview_lighting(lt);
   const taps = [];
   const count = h('div', { class: 'tap-count' }, '0 taps');
   const save = h('button', { class: 'btn primary', disabled: true }, 'Use this timing');
@@ -281,15 +280,15 @@ function openTimingCard(ctx) {
   };
   tapBtn.addEventListener('click', tap);
   const key = (ev) => { if (ev.code === 'Space') { ev.preventDefault(); tap(); } else if (ev.key === 'Escape') close(); };
-  const close = () => { back.remove(); document.removeEventListener('keydown', key); };
+  const close = () => { back.remove(); document.removeEventListener('keydown', key); ctx.api.end_preview(); };
   save.addEventListener('click', async () => {
     const r = await ctx.call('set_light_timing', lt.effect, lt.speed, gaps());
-    if (r.ok) { close(); toast(`Background now matches ${e.name}: ${r.seconds.toFixed(2)} s per colour`); ctx.refresh(); }
+    if (r.ok) { close(); toast(`${e.name}: ${r.seconds.toFixed(2)} s per colour`); onDone?.(); }
   });
   const card = h('div', { class: 'card button-card', role: 'dialog', 'aria-label': 'Measure the light speed' },
     h('div', { class: 'row' }, h('h1', { class: 'grow', style: 'margin:0' }, `Measure ${e.name}`),
       h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: close }, '✕')),
-    h('p', { class: 'hint', style: 'margin:4px 0 14px' }, 'Watch your mouse and tap in time with it for 6 to 10 colour changes. A missed or extra tap is fine; the app takes the typical gap. One measurement covers every speed of this effect.'),
+    h('p', { class: 'hint', style: 'margin:4px 0 14px' }, `Your mouse is showing ${e.name} now${e.uses_speed ? ' at the middle speed' : ''}. Tap in time with it for 6 to 10 colour changes; a missed or extra tap is fine. ${e.uses_speed ? 'One measurement covers every speed. ' : ''}Closing this puts your saved lighting back.`),
     tapBtn, count,
     h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:14px' },
       h('button', { class: 'btn', onclick: () => { taps.length = 0; count.textContent = '0 taps'; save.disabled = true; } }, 'Start over'), save));
@@ -629,6 +628,22 @@ function settings(root, ctx) {
   auto.addEventListener('change', () => ctx.call('set_setting', 'autostart', auto.checked));
   const pause = h('input', { type: 'checkbox', checked: !!ctx.state.paused });
   pause.addEventListener('change', async () => { await ctx.call('pause_autoswitch', pause.checked); ctx.refresh(false); });
+  // Background: on/off, and how fast each effect changes colour on the real mouse.
+  const anim = h('input', { type: 'checkbox', checked: s.animate_bg !== false });
+  anim.addEventListener('change', () => ctx.call('set_setting', 'animate_bg', anim.checked));
+  const tlist = h('div', { class: 'list tight' });
+  const drawTimes = () => tlist.replaceChildren(...ctx.state.effects.map((e, i) => [e, i]).filter(([e]) => ANIMATED(e)).map(([e, i]) => {
+    const t = ctx.state.light_timing?.[String(i)];
+    return h('div', { class: 'item', style: 'cursor:default' }, h('span', { class: 'grow' }, e.name),
+      h('span', { class: 'muted' }, t ? `${t.seconds.toFixed(2)} s per colour${t.measured ? '' : ' (built in)'}` : 'estimated'),
+      h('button', { class: 'btn small', onclick: () => openTimingCard(ctx, i, async () => { await ctx.refresh(false); drawTimes(); }) }, t?.measured ? 'Measure again' : 'Measure'));
+  }));
+  drawTimes();
+  root.append(h('div', { class: 'card', id: 'background' }, h('h2', {}, 'Background'),
+    h('label', { class: 'check' }, anim, 'Animate the background with the mouse lighting'),
+    h('p', { class: 'hint', style: 'margin:12px 0 8px' }, 'The app can\'t see your mouse\'s lights, so it uses these timings to keep the background in step. Measure an effect if it drifts.'),
+    tlist));
+
   // Tray panel shortcut: click the box, press the new combination.
   const pretty = (c) => c.split('+').map((p) => (p.length > 1 ? p[0].toUpperCase() + p.slice(1) : p.toUpperCase())).join(' + ');
   const KEYS = { Control: 'ctrl', Alt: 'alt', Shift: 'shift', Meta: 'win' };

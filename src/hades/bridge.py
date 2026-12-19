@@ -20,6 +20,13 @@ from . import services
 # (lowest level answers 1, fifth answers 5).
 CURRENT_DPI_READ_VERIFIED = True
 
+# Queue keys a full profile upload makes stale.
+PARTIAL_KEYS = ("rate", "dpi", "dpi-current", "lighting", "matrix")
+
+# Seconds per colour measured on the real mouse, per effect index at one speed; the owner's
+# measurements (light_timing.json) take precedence. Filled in from those measurements.
+BUILTIN_TIMING: dict[str, dict] = {}
+
 
 def _ok(**kw) -> dict:
     return {"ok": True, **kw}
@@ -75,8 +82,15 @@ class Api:
         t.start()
 
     def apply_active(self) -> None:
-        """Send the whole active profile (used on launch, plug-in, resume, profile switch)."""
+        """Send the whole active profile (used on launch, plug-in, resume, profile switch).
+        Pending partial changes are dropped first: the full upload replaces them."""
         with self._lock:
+            for t in self._timers.values():
+                t.cancel()
+            self._timers.clear()
+            drop = getattr(self._dev, "drop_pending", None)
+            if drop:
+                drop(PARTIAL_KEYS)
             self._dev.submit("profile", profile_packets(self._active(), self._effects))
 
     # -- state ---------------------------------------------------------------
@@ -85,7 +99,9 @@ class Api:
             d = _to_json(self._st)
             d["effects"] = [asdict(e) for e in self._effects]
             d["color_slots"] = list(COLOR_SLOTS)
-            d["light_timing"] = copy.deepcopy(self._timing)
+            timing = {k: {**v, "measured": False} for k, v in BUILTIN_TIMING.items()}
+            timing.update({k: {**v, "measured": True} for k, v in self._timing.items()})
+            d["light_timing"] = timing
             d["buttons"] = {str(k): v for k, v in BUTTONS.items()}
             d["paused"] = self.paused
             d["settings"] = dict(self._settings)
@@ -195,20 +211,32 @@ class Api:
 
     def set_light_timing(self, effect: int, speed: int, gaps: list[float]) -> dict:
         """Save the measured time per colour for one effect at one speed (median of the tapped gaps)."""
-        gaps = sorted(float(g) for g in gaps if 0.05 <= float(g) <= 30)
+        try:
+            gaps = sorted(g for g in (float(x) for x in gaps) if 0.05 <= g <= 30)
+            effect, speed = int(effect), int(speed)
+        except (TypeError, ValueError):
+            return _err("Bad timing")
         if len(gaps) < 3:
             return _err("Tap at least 4 colour changes")
         seconds = round(gaps[len(gaps) // 2], 3)
-        self._timing[str(int(effect))] = {"speed": int(speed), "seconds": seconds}
-        if self._timing_path:
-            tmp = self._timing_path.with_name(self._timing_path.name + ".tmp")
-            tmp.write_text(json.dumps(self._timing, indent=1), encoding="utf-8")
-            os.replace(tmp, self._timing_path)
+        with self._lock:
+            self._timing[str(effect)] = {"speed": speed, "seconds": seconds}
+            if self._timing_path:
+                try:
+                    tmp = self._timing_path.with_name(self._timing_path.name + ".tmp")
+                    tmp.write_text(json.dumps(self._timing, indent=1), encoding="utf-8")
+                    os.replace(tmp, self._timing_path)
+                except OSError as e:
+                    return _err(f"Couldn't save the timing: {e}")
         return _ok(seconds=seconds)
 
     def read_current_dpi(self) -> dict:
         """Follow the mouse's own DPI buttons: ask the mouse which level it is on (read only)."""
         if not CURRENT_DPI_READ_VERIFIED or getattr(self._dev, "dry_run", True):
+            return _ok(level=None, changed=False)
+        try:
+            getattr(self._dev, "write_guard", lambda: None)()   # vendor app open / not confirmed yet: stay quiet
+        except Exception:
             return _ok(level=None, changed=False)
         with self._lock:
             active = self._active().dpi_active
@@ -237,22 +265,44 @@ class Api:
             self._submit("rate", [("feature", pkt)])
             return _ok()
 
+    @staticmethod
+    def _lighting_from(d: dict, n_effects: int) -> Lighting:
+        lt = Lighting(effect=int(d["effect"]), speed=int(d.get("speed", 2)), brightness=int(d.get("brightness", 4)),
+                      colors=[tuple(int(x) for x in c) for c in d["colors"]], same_color=bool(d.get("same_color", True)))
+        if not 0 <= lt.effect < n_effects or len(lt.colors) != 8:
+            raise ValueError("bad effect or colours")
+        return lt
+
+    def _lighting_packets(self, lt: Lighting):
+        colors = [lt.colors[0]] * 8 if lt.same_color else lt.colors
+        return [effect_packet(self._effects, lt.effect, lt.speed, lt.brightness), *colors_cmds(colors)]
+
     def set_lighting(self, d: dict) -> dict:
         with self._lock:
             try:
-                lt = Lighting(effect=int(d["effect"]), speed=int(d.get("speed", 2)),
-                              brightness=int(d.get("brightness", 4)),
-                              colors=[tuple(int(x) for x in c) for c in d["colors"]],
-                              same_color=bool(d.get("same_color", True)))
-                if not 0 <= lt.effect < len(self._effects) or len(lt.colors) != 8:
-                    raise ValueError("bad effect or colours")
-                colors = [lt.colors[0]] * 8 if lt.same_color else lt.colors
-                packets = [effect_packet(self._effects, lt.effect, lt.speed, lt.brightness), *colors_cmds(colors)]
+                lt = self._lighting_from(d, len(self._effects))
+                packets = self._lighting_packets(lt)
             except (KeyError, ValueError, TypeError) as e:
                 return _err(str(e))
             self._active().lighting = lt
             self._save()
             self._submit("lighting", packets)
+            return _ok()
+
+    def preview_lighting(self, d: dict) -> dict:
+        """Show a lighting on the mouse without saving it (used while measuring an effect's speed)."""
+        with self._lock:
+            try:
+                packets = self._lighting_packets(self._lighting_from(d, len(self._effects)))
+            except (KeyError, ValueError, TypeError) as e:
+                return _err(str(e))
+            self._submit("lighting", packets)
+            return _ok()
+
+    def end_preview(self) -> dict:
+        """Put the saved lighting back on the mouse."""
+        with self._lock:
+            self._submit("lighting", self._lighting_packets(self._active().lighting))
             return _ok()
 
     def set_binding(self, index: int, d: dict) -> dict:
@@ -314,6 +364,16 @@ class Api:
             self._dev.submit(f"macro-{m.slot}", packets)
             return _ok(slot=m.slot)
 
+    def upload_all_macros(self) -> None:
+        """Send every saved macro again (after the mouse comes back or the MeeTion app closes),
+        so a macro saved while writes were blocked still reaches the mouse."""
+        with self._lock:
+            for m in self._mstore.load():
+                try:
+                    self._dev.submit(f"macro-{m.slot}", upload_packets(m))
+                except Exception:
+                    pass
+
     def delete_macro(self, slot: int) -> dict:
         """Delete a macro; any button (in any profile) that played it is switched off."""
         with self._lock:
@@ -345,7 +405,7 @@ class Api:
     def close_vendor(self) -> dict:
         return _ok(closed=services.close_vendor())
 
-    SETTING_KEYS = ("autostart", "dry_run", "first_write_ok")
+    SETTING_KEYS = ("autostart", "dry_run", "first_write_ok", "animate_bg")
 
     def set_hotkey(self, combo: str) -> dict:
         """Change the shortcut that opens the tray panel."""

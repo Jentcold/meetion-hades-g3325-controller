@@ -91,3 +91,37 @@ def test_gone_midway():
     d.submit('dpi', dpi_cmds([800, 1600], 2) + [('feature', report_rate_cmd(1000))])
     assert d.wait_idle(2)
     assert len(t.sent) == 1 and gone == [1]
+
+
+def test_requeued_key_moves_to_the_back():
+    gate = threading.Event()
+    t = FakeTransport(gate=gate)
+    d, _ = make(t, gap_s=0.05)
+    d.submit('busy', [('feature', report_rate_cmd(125))])          # holds the worker at the gate
+    time.sleep(0.05)
+    d.submit('lighting', [('feature', report_rate_cmd(250))])      # lighting(A)
+    d.submit('profile', [('feature', report_rate_cmd(500))])       # profile(B)
+    d.submit('lighting', [('feature', report_rate_cmd(1000))])      # lighting(B) must go after profile(B)
+    gate.set(); assert d.wait_idle(3)
+    from hades.protocol import descramble
+    assert [descramble(x)[1] for _, x in t.sent] == [8, 2, 1]
+
+
+def test_drop_pending_removes_queued_keys():
+    gate = threading.Event()
+    t = FakeTransport(gate=gate)
+    d, _ = make(t, gap_s=0.05)
+    d.submit('busy', [('feature', report_rate_cmd(125))])
+    time.sleep(0.05)
+    d.submit('dpi', [('feature', report_rate_cmd(250))])
+    d.drop_pending(['dpi', 'lighting'])
+    gate.set(); assert d.wait_idle(3)
+    assert len(t.sent) == 1
+
+
+def test_reads_are_blocked_like_writes():
+    d, _ = make(FakeTransport())
+    def no(): raise NotAllowed('vendor app running')
+    d.write_guard = no
+    with pytest.raises(NotAllowed):
+        d.read(0x8B)

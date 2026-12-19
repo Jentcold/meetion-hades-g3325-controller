@@ -87,6 +87,7 @@ class MouseDevice:
     def read(self, cmd: int) -> bytes:
         if cmd not in READ_CMDS:
             raise NotAllowed(f"read 0x{cmd:02x} is not allowed")
+        self.write_guard()                       # a read is still traffic: same blocks as writes
         with self._io:
             try:
                 t = self._transport()
@@ -100,7 +101,15 @@ class MouseDevice:
     def submit(self, key: str, packets: list[Packet]) -> None:
         self._check(packets)
         with self._cv:
+            self._pending.pop(key, None)         # a newer request goes to the back of the queue
             self._pending[key] = packets
+            self._cv.notify_all()
+
+    def drop_pending(self, keys) -> None:
+        """Forget queued requests that a full profile upload will overwrite anyway."""
+        with self._cv:
+            for k in keys:
+                self._pending.pop(k, None)
             self._cv.notify_all()
 
     def wait_idle(self, timeout: float = 5.0) -> bool:

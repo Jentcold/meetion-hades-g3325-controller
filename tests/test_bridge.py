@@ -189,7 +189,7 @@ def test_light_timing_is_measured_saved_and_scaled(tmp_path):
     assert api.set_light_timing(1, 2, [1.0, 1.1, 0.9, 1.0, 5.0])['seconds'] == 1.0   # median ignores a missed tap
     assert not api.set_light_timing(1, 2, [1.0])['ok']                               # needs a few taps
     again = Api(store, FakeDevice(), MacroStore(tmp_path / 'm.json'), debounce_s=0, timing_path=path)
-    assert again.get_state()['light_timing'] == {'1': {'speed': 2, 'seconds': 1.0}}
+    assert again.get_state()['light_timing']['1'] == {'speed': 2, 'seconds': 1.0, 'measured': True}
 
 
 def test_tray_shortcut_is_checked_then_handed_to_the_app(tmp_path):
@@ -204,3 +204,63 @@ def test_tray_shortcut_is_checked_then_handed_to_the_app(tmp_path):
     api2 = Api(store, FakeDevice(), MacroStore(tmp_path / 'm.json'), debounce_s=0,
                settings={'tray_hotkey': 'ctrl+alt+h'}, on_setting=lambda k, v: False)
     assert not api2.set_hotkey('ctrl+alt+j')['ok']                 # taken by another program
+
+
+def test_preview_lighting_reaches_the_mouse_but_is_not_saved(tmp_path):
+    api, dev, store = make(tmp_path)
+    before = store.load().get(store.load().active_id).lighting
+    d = {'effect': 5, 'speed': 4, 'brightness': 4, 'colors': [[1, 2, 3]] * 8, 'same_color': True}
+    assert api.preview_lighting(d)['ok']
+    assert dev.submits[-1][0] == 'lighting'
+    assert store.load().get(store.load().active_id).lighting == before
+    api.end_preview()
+    assert dev.submits[-1][0] == 'lighting'                       # the saved lighting goes back
+
+
+def test_builtin_timing_is_used_until_measured(tmp_path, monkeypatch):
+    import hades.bridge as b
+    monkeypatch.setattr(b, 'BUILTIN_TIMING', {'1': {'speed': 2, 'seconds': 0.8}})
+    api, _, _ = make(tmp_path)
+    assert api.get_state()['light_timing']['1'] == {'speed': 2, 'seconds': 0.8, 'measured': False}
+
+
+def test_animation_setting_is_allowed(tmp_path):
+    api, _, _ = make(tmp_path)
+    assert api.set_setting('animate_bg', False)['ok']
+
+
+def test_profile_switch_cancels_pending_partial_changes(tmp_path):
+    ps = import_vendor(VENDOR)
+    store = Store(tmp_path / 'p.json'); store.save(State(ps, ps[0].id, ps[0].id))
+
+    class Dev(FakeDevice):
+        def __init__(self): super().__init__(); self.dropped = []
+        def drop_pending(self, keys): self.dropped += list(keys)
+    dev = Dev()
+    api = Api(store, dev, MacroStore(tmp_path / 'm.json'), debounce_s=5)   # long debounce: still pending
+    api.set_polling(500)
+    api.select_profile(ps[1].id)
+    assert not api._timers                                        # the debounced polling change is cancelled
+    assert {'rate', 'dpi', 'lighting', 'matrix', 'dpi-current'} <= set(dev.dropped)
+    assert [k for k, _ in dev.submits] == ['profile']
+
+
+def test_read_current_dpi_is_quiet_while_writes_are_blocked(tmp_path):
+    api, dev, _ = _reading_api(tmp_path, 2)
+    def blocked(): raise RuntimeError('blocked')
+    dev.write_guard = blocked
+    assert api.read_current_dpi()['level'] is None and dev.reads == []
+
+
+def test_light_timing_rejects_bad_input(tmp_path):
+    api, _, _ = make(tmp_path)
+    assert not api.set_light_timing(1, 2, ['x', 1, 2, 3])['ok']
+
+
+def test_all_macros_can_be_sent_again(tmp_path):
+    api, dev, _ = make(tmp_path)
+    api.save_macro({'name': 'A', 'steps': [[1, 4], [2, 4]], 'repeat': 1})
+    api.save_macro({'name': 'B', 'steps': [[1, 5], [2, 5]], 'repeat': 1})
+    dev.submits.clear()
+    api.upload_all_macros()
+    assert [k for k, _ in dev.submits] == ['macro-1', 'macro-2']

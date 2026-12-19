@@ -15,3 +15,7 @@ test('unmeasured effects use the rough guess', () => {
   assert.ok(Math.abs(holdSeconds(breath, 2, null) - 0.6) < 1e-9);
   assert.equal(holdSeconds({ speed_values: [] }, 2, null), 2);
 });
+
+test('an effect without speed uses its measured time as is', () => {
+  assert.equal(holdSeconds({ speed_values: [] }, 2, { speed: 0, seconds: 0.7 }), 0.7);
+});

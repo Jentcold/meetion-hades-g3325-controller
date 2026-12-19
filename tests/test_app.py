@@ -25,7 +25,7 @@ def test_parse_args():
 
 def test_settings_roundtrip(tmp_path):
     s = Settings(tmp_path / 'settings.json')
-    assert s.data == {'autostart': False, 'dry_run': False, 'first_write_ok': False, 'tray_hotkey': 'ctrl+alt+h'}
+    assert s.data == {'autostart': False, 'dry_run': False, 'first_write_ok': False, 'tray_hotkey': 'ctrl+alt+h', 'animate_bg': True}
     s.set('first_write_ok', True)
     assert Settings(tmp_path / 'settings.json').data['first_write_ok'] is True
 

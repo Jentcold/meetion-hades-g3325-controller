@@ -38,6 +38,10 @@ class PresenceMonitor:
             self._on_arrive()
         self._was = present
 
+    def rearm(self) -> None:
+        """Treat the next sighting as an arrival (a write failed while the mouse stayed plugged in)."""
+        self._was = False
+
     def start(self) -> None:
         def loop():
             while True:
