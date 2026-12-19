@@ -21,3 +21,20 @@ def test_tray_click_that_closed_it_does_not_reopen_it():
     assert reopen_blocked(now=10.2, hidden_at=10.0)
     assert not reopen_blocked(now=11.0, hidden_at=10.0)
     assert not reopen_blocked(now=10.2, hidden_at=None)
+
+
+def test_click_inside_the_panel_counts_as_ours():
+    """The panel's page is a WebView2 child window owned by another process; its top-level window is ours."""
+    import ctypes.wintypes as W
+    from hades import clickaway
+
+    class U32:
+        def GetCursorPos(self, p): pass
+        def WindowFromPoint(self, pt): return 222            # the WebView2 child window
+        def GetAncestor(self, h, flag):
+            assert flag == clickaway.GA_ROOT
+            return 111 if h == 222 else h                      # our panel
+        def GetWindowThreadProcessId(self, h, pid_ref):
+            pid_ref._obj.value = {111: 500, 222: 900}[h]
+
+    assert clickaway._pid_under_cursor(U32()) == 500

@@ -25,10 +25,15 @@ def reopen_blocked(now: float, hidden_at: float | None) -> bool:
     return hidden_at is not None and now - hidden_at < REOPEN_BLOCK_S
 
 
+GA_ROOT = 2
+
+
 def _pid_under_cursor(u32) -> int:
+    """Process owning the top-level window under the pointer. The panel's page is drawn by a WebView2
+    process inside our window, so the window directly under the pointer isn't ours: its top-level one is."""
     pt = W.POINT()
     u32.GetCursorPos(ctypes.byref(pt))
-    hwnd = u32.WindowFromPoint(pt)
+    hwnd = u32.GetAncestor(u32.WindowFromPoint(pt), GA_ROOT)
     pid = W.DWORD()
     u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     return pid.value
@@ -48,6 +53,8 @@ def watch(is_shown: Callable[[], bool], shown_at: Callable[[], float], close: Ca
         u32 = ctypes.WinDLL("user32")
         u32.WindowFromPoint.argtypes = [W.POINT]
         u32.WindowFromPoint.restype = W.HWND
+        u32.GetAncestor.argtypes = [W.HWND, ctypes.c_uint]
+        u32.GetAncestor.restype = W.HWND
         own, prev = os.getpid(), False
         while True:
             if not is_shown():
