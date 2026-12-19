@@ -40,6 +40,23 @@ public static class Shot
                 case "wheel": { var a = arg.Split(','); surface.TestWheel(new Point(int.Parse(a[0]), int.Parse(a[1])), int.Parse(a[2])); break; }
                 case "key": surface.TestKey((Keys)Enum.Parse(typeof(Keys), arg, true)); break;
                 case "wait": Pump(int.Parse(arg)); break;
+                case "bench":
+                {
+                    // time full-window repaints the way the screen gets them (background + embers + UI layer)
+                    int n = int.Parse(arg);
+                    var back = (form as Dashboard)?.Back;
+                    using var bmp = new Bitmap(surface.Width, surface.Height, PixelFormat.Format32bppPArgb);
+                    using var g = Graphics.FromImage(bmp);
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    for (int i = 0; i < n; i++) { back?.ForceRecolour(); surface.RenderTo(g); }
+                    var full = sw.Elapsed.TotalMilliseconds / n;
+                    sw.Restart();
+                    for (int i = 0; i < n; i++) surface.RenderTo(g);
+                    var same = sw.Elapsed.TotalMilliseconds / n;
+                    Console.WriteLine($"full repaint with a new glow colour: {full:0.0} ms; without: {same:0.0} ms ({surface.Width}x{surface.Height})");
+                    app.Log($"bench: recolour {full:0.0} ms, plain {same:0.0} ms");
+                    break;
+                }
                 case "png":
                     Pump(250);
                     using (var bmp = new Bitmap(surface.Width, surface.Height, PixelFormat.Format32bppArgb))
