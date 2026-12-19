@@ -8,6 +8,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Linq;
 using System.Runtime.InteropServices;
+using ThreadPool = System.Threading.ThreadPool;
 using System.Windows.Forms;
 using Hades.App;
 
@@ -113,7 +114,8 @@ public sealed class Dashboard : Form
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Th.Bg;
         KeyPreview = true;
-        var wa = Screen.PrimaryScreen.WorkingArea;
+        Th.SetScale(Win.Scale());                       // the screen under the mouse, where the window opens
+        var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
         ClientSize = new Size(Math.Min((int)Th.D(1280), (int)(wa.Width * 0.88)), Math.Min((int)Th.D(800), (int)(wa.Height * 0.92)));
         MinimumSize = new Size(Math.Min((int)Th.D(1000), wa.Width), Math.Min((int)Th.D(620), wa.Height));
         S = new Surface { Dock = DockStyle.Fill };
@@ -145,6 +147,7 @@ public sealed class Dashboard : Form
     void OnChanged()
     {
         if (IsDisposed) return;
+        using var _t = Perf.T("app changed (macros + glow + rebuild)");
         Macros = Core.Macros();
         SyncGlow();
         Rebuild();
@@ -185,6 +188,17 @@ public sealed class Dashboard : Form
 
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == Win.WM_DPICHANGED)
+        {
+            var (sc, rect) = Win.DpiChanged(m);
+            Th.SetScale(sc);
+            var wa = Screen.FromRectangle(rect).WorkingArea;
+            MinimumSize = new Size(Math.Min((int)Th.D(1000), wa.Width), Math.Min((int)Th.D(620), wa.Height));
+            Bounds = rect;
+            Rebuild();
+            m.Result = IntPtr.Zero;
+            return;
+        }
         if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
         {
             if (WindowState == FormWindowState.Maximized)
@@ -234,6 +248,7 @@ public sealed class Dashboard : Form
         if (ClientSize.Width < 50) return;
         if (ActiveControl is TextBox tb && tb.Focused) { _rebuildWanted = true; tb.LostFocus -= LateRebuild; tb.LostFocus += LateRebuild; return; }
         _rebuildWanted = false;
+        using var _t = Perf.T("rebuild " + PageName);
         var keepY = _main?.Y ?? 0;
         DpiFollowed = null;                       // the old page's sliders are gone
         PageKey = null;
@@ -459,9 +474,17 @@ public sealed class Dashboard : Form
     // -- status --------------------------------------------------------------------------------
     void Poll()
     {
-        bool v = Services.VendorRunning();
-        if (v != _vendor) { _vendor = v; Rebuild(); }
-        else _pill?.Invalidate();
+        // looking for the MeeTion app scans every process: do it off the window thread
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            bool v = Services.VendorRunning();
+            App.Post(() =>
+            {
+                if (IsDisposed) return;
+                if (v != _vendor) { _vendor = v; Rebuild(); }
+                else _pill?.Invalidate();
+            });
+        });
     }
 
     // -- small top-bar widgets -----------------------------------------------------------------

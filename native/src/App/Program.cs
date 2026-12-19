@@ -21,10 +21,11 @@ public static class Program
                 case "--dry-run": dry = true; break;
                 case "--open": open = true; break;
                 case "--tray": break;
+                case "--scale" when i + 1 < args.Length: Win.Forced = float.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
                 case "--shot" when i + 1 < args.Length: shot = args[++i]; break;
                 case "--size" when i + 1 < args.Length: { var p = args[++i].Split('x'); size = new System.Drawing.Size(int.Parse(p[0]), int.Parse(p[1])); break; }
             }
-        Win.SetProcessDPIAware();
+        Win.MakeDpiAware();
         if (shot != null)                             // off-screen check on a copy of the data: no lock, test mode
         {
             if (dataDir == null) { Console.Error.WriteLine("--shot needs --data-dir with a copy of the data"); return 2; }

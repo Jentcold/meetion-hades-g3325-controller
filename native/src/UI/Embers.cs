@@ -165,7 +165,7 @@ public sealed class Backdrop : IDisposable
         foreach (var p in _ps) { p.Y -= p.Vy * (float)dt; if (p.Y < p.Top) Spawn(p, false); }
         Glow.Step(dt, now);
         var c = Glow.Colour;
-        if (_glowOn && Far(c, _cacheCol, 6) || (_glowOn && Far(c, _cacheCol, 2) && now - _cacheAt > 0.25))
+        if (_glowOn && (Far(c, _cacheCol, 10) && now - _cacheAt > 0.15 || Far(c, _cacheCol, 2) && now - _cacheAt > 0.4))
         {
             _cacheCol = Color.Empty;   // rebuild on the next paint: the whole window changes
             _s.Invalidate();
@@ -244,6 +244,7 @@ public sealed class Backdrop : IDisposable
         if (!_glowOn) { using var g = Graphics.FromImage(_cache); g.CompositingMode = CompositingMode.SourceCopy; g.DrawImageUnscaled(_scaled, 0, 0); }
         else Recolour(sz, col);
         _cacheCol = col; _cacheAt = _clock.Elapsed.TotalSeconds;
+        using var _t2 = Perf.T("ember dots");
         if (_embersOn && Far(col, _dotCol, 3))
         {
             foreach (var d in _dots) d.Dispose();
@@ -297,27 +298,38 @@ public sealed class Backdrop : IDisposable
     void Recolour(Size sz, Color col)
     {
         if (_bgPx == null || _alpha.Length != sz.Width * sz.Height) PrepareGlow(sz);
-        Buffer.BlockCopy(_bgPx, 0, _out, 0, _bgPx.Length);
+        using var _t = Perf.T("recolour blend");
         int cb = col.B, cg = col.G, cr = col.R, w = sz.Width;
-        for (int y = 0; y < sz.Height; y++)
-        {
-            int l = _rowL[y], r = _rowR[y];
-            if (r < l) continue;
-            int ai = y * w + l, pi = y * _stride + l * 4;
-            for (int x = l; x <= r; x++, ai++, pi += 4)
-            {
-                int a = _alpha[ai];
-                if (a == 0) continue;
-                int b0 = _out[pi], g0 = _out[pi + 1], r0 = _out[pi + 2];
-                _out[pi] = (byte)(b0 + ((cb - b0) * a >> 8));
-                _out[pi + 1] = (byte)(g0 + ((cg - g0) * a >> 8));
-                _out[pi + 2] = (byte)(r0 + ((cr - r0) * a >> 8));
-            }
-        }
         var rect = new Rectangle(Point.Empty, sz);
         var bd = _cache.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
-        if (bd.Stride == _stride) System.Runtime.InteropServices.Marshal.Copy(_out, 0, bd.Scan0, _out.Length);
-        _cache.UnlockBits(bd);
+        try
+        {
+            if (bd.Stride != _stride) return;
+            unsafe
+            {
+                fixed (byte* src = _bgPx, al = _alpha)
+                {
+                    byte* dst = (byte*)bd.Scan0;
+                    Buffer.MemoryCopy(src, dst, (long)_stride * sz.Height, (long)_stride * sz.Height);
+                    for (int y = 0; y < sz.Height; y++)
+                    {
+                        int l = _rowL[y], r = _rowR[y];
+                        if (r < l) continue;
+                        byte* a = al + y * w + l;
+                        byte* p = dst + y * _stride + l * 4;
+                        for (int x = l; x <= r; x++, a++, p += 4)
+                        {
+                            int k = *a;
+                            if (k == 0) continue;
+                            p[0] = (byte)(p[0] + ((cb - p[0]) * k >> 8));
+                            p[1] = (byte)(p[1] + ((cg - p[1]) * k >> 8));
+                            p[2] = (byte)(p[2] + ((cr - p[2]) * k >> 8));
+                        }
+                    }
+                }
+            }
+        }
+        finally { _cache.UnlockBits(bd); }
     }
 
     static Color Shade(Color c, float f)

@@ -265,6 +265,7 @@ public class Surface : Control
 
     protected override void OnPaint(PaintEventArgs e)
     {
+        using var _t = Perf.T($"paint {e.ClipRectangle.Width}x{e.ClipRectangle.Height}");
         var g = e.Graphics;
         var clip = e.ClipRectangle;
         EnsureUi();

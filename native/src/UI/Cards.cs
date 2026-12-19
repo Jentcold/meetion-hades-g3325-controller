@@ -401,7 +401,7 @@ public sealed class ColourPicker : W
     {
         float w = Th.D(236), pad = Th.D(12);
         var recent = Recent();
-        float h = pad + Th.D(140) + Th.D(8) + Th.D(28) + Th.D(8) + Th.D(32) + Th.D(8) + Th.D(16) + Th.D(22) + (recent.Count > 0 ? Th.D(8) + Th.D(16) + Th.D(22) : 0) + Th.D(8) + Th.D(30) + pad;
+        float h = pad + Th.D(140) + Th.D(8) + Th.D(28) + Th.D(8) + Th.D(32) + Th.D(8) + Th.D(16) + Th.D(22) + (recent.Count > 0 ? Th.D(8) + Th.D(16) + Th.D(22) : 0) + pad - Th.D(8);
         var a = _anchor.Screen;
         float x = a.X, y = a.Bottom + Th.D(6), m = Th.D(8);
         var sz = _d.S.ClientSize;
@@ -426,8 +426,6 @@ public sealed class ColourPicker : W
         }
         ChipRow("Quick colours", Quick);
         if (recent.Count > 0) ChipRow("Recently used", recent);
-        var done = Add(new Btn("Done", () => Finish(true), BtnKind.Primary, small: false));
-        done.B = new RectangleF(x + w - pad - Th.D(70), cy, Th.D(70), Th.D(30));
     }
 
     public override bool Interactive => true;
@@ -459,7 +457,7 @@ public sealed class ColourPicker : W
 
     public override void OnDown(PointF p, MouseButtons b)
     {
-        foreach (var (r, hex) in _chips) if (r.Contains(p)) { var c = FromHex(hex); var (h, s, v) = ToHsv(c); if (s == 0) h = _h; (_h, _s, _v) = (h, s, v); Changed(); return; }
+        foreach (var (r, hex) in _chips) if (r.Contains(p)) { var c = FromHex(hex); var (h, s, v) = ToHsv(c); if (s == 0) h = _h; (_h, _s, _v) = (h, s, v); Changed(); Finish(true); return; }
         if (_sqR.Contains(p)) { _drag = 1; DragTo(p); }
         else if (RectangleF.Inflate(_hueR, 0, Th.D(6)).Contains(p)) { _drag = 2; DragTo(p); }
     }

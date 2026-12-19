@@ -2,7 +2,7 @@
 # that ships with Windows (nothing to download). Output: native\bin\HadesControlNative.exe
 #   .\native\build.ps1          build the app
 #   .\native\build.ps1 -Test    build and run the tests
-param([switch]$Test)
+param([switch]$Test, [string]$Out = 'HadesControlNative.exe')
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Split-Path -Parent $here
@@ -15,7 +15,7 @@ $refs = 'mscorlib', 'System', 'System.Core', 'System.Drawing', 'System.Windows.F
 $bin = Join-Path $here 'bin'
 New-Item -ItemType Directory -Force $bin | Out-Null
 $core = Get-ChildItem "$here\src" -Recurse -Filter *.cs | Where-Object { $_.FullName -notmatch '\\src\\(UI|App)\\' } | ForEach-Object FullName
-$common = @('-nologo', '-langversion:latest', '-nostdlib', '-nullable:disable', '-optimize+', '-warn:4', '-nowarn:CS8632') + $refs
+$common = @('-nologo', '-langversion:latest', '-nostdlib', '-nullable:disable', '-optimize+', '-warn:4', '-unsafe', '-nowarn:CS8632') + $refs
 
 # Windows PowerShell mangles arguments with spaces, so the compiler gets them from a response file.
 function Invoke-Csc([string[]]$argList) {
@@ -37,5 +37,5 @@ $all = Get-ChildItem "$here\src" -Recurse -Filter *.cs | ForEach-Object FullName
 $res = Get-ChildItem "$here\art\out" -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -ne '.txt' } | ForEach-Object { '-resource:"' + $_.FullName + '",Hades.Art.' + $_.Name }
 $icon = "$here\art\out\app.ico"
 $iconArg = if (Test-Path $icon) { @("-win32icon:$icon") } else { @() }
-Invoke-Csc ($common + @('-target:winexe', "-out:$bin\HadesControlNative.exe") + $iconArg + $res + $all)
+Invoke-Csc ($common + @('-target:winexe', "-out:$bin\$Out") + $iconArg + $res + $all)
 exit $LASTEXITCODE

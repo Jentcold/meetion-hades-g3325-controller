@@ -70,6 +70,7 @@ public sealed class HadesApp : ApplicationContext
         try { _log = new StreamWriter(new FileStream(Path.Combine(Dir, "hades-native.log"), FileMode.Append, FileAccess.Write, FileShare.ReadWrite)) { AutoFlush = true }; } catch (IOException) { }
         Log("start");
         Settings = new Settings(Path.Combine(Dir, "settings.json"));
+        Perf.Log = Log;
         ColourPicker.RecentFile = Path.Combine(Dir, "recent_colours.json");
         if (dryRun) Settings.DryRunThisRun = true;
         var store = new Store(Path.Combine(Dir, "profiles.json"), InitialState);
@@ -99,11 +100,30 @@ public sealed class HadesApp : ApplicationContext
 
         _presence.Start();
         Watcher.Start();
+        WarmUp();
         StartHotkey(Settings.TrayHotkey);
         if (open) Post(OpenMain);
     }
 
     void Fire() { Changed?.Invoke(); }
+
+    /// <summary>.NET compiles each method on first use, which made the first menu or page open stall.
+    /// A couple of seconds after start, compile everything on a low-priority thread instead.</summary>
+    static void WarmUp() => new Thread(() =>
+    {
+        Thread.Sleep(2000);
+        const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly;
+        foreach (var t in typeof(HadesApp).Assembly.GetTypes())
+        {
+            if (t.ContainsGenericParameters) continue;
+            foreach (var m in t.GetMethods(all).Cast<System.Reflection.MethodBase>().Concat(t.GetConstructors(all)))
+            {
+                if (m.IsAbstract || m.ContainsGenericParameters) continue;
+                try { System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(m.MethodHandle); } catch (Exception) { }
+            }
+        }
+    }) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "hades-warmup" }.Start();
     public void Post(Action a) => _ui.Post(_ => { try { a(); } catch (Exception e) { Log("ui error: " + e); } }, null);
 
     public void Log(string s)

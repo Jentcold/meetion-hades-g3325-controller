@@ -128,8 +128,16 @@ public sealed class TrayPanel : Form
         ShowAnimated();
     }
 
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == Win.WM_DPICHANGED) { m.Result = IntPtr.Zero; return; }   // the panel sizes itself for the screen it opens on
+        base.WndProc(ref m);
+    }
+
     void Place()
     {
+        Th.SetScale(Win.Scale());
+        ClientSize = new Size((int)Th.D(CssW), (int)Th.D(CssH));
         var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
         int x = wa.Right - Width - (int)Th.D(12), y = wa.Bottom - Height - (int)Th.D(12);
         _home = new Point(x, y);
@@ -161,7 +169,10 @@ public sealed class TrayPanel : Form
     /// <summary>For the off-screen checks: shown far away from every screen, no animation, no focus.</summary>
     public void ShowOffscreen()
     {
-        _shown = true; Build();
+        _shown = true;
+        Th.SetScale(Win.Scale());
+        ClientSize = new Size((int)Th.D(CssW), (int)Th.D(CssH));
+        Build();
         Opacity = 1; Location = new Point(-6000, -6000);
         Show();
     }

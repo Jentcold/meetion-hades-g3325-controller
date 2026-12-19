@@ -119,11 +119,53 @@ public static class Win
         if (border != null) { var c = border.Value; int bgr = c.R | (c.G << 8) | (c.B << 16); DwmSetWindowAttribute(h, 34, ref bgr, 4); }
     }
 
-    /// <summary>The screen scale (1.0 at 100%).</summary>
+    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr ctx);
+    [DllImport("shcore.dll")] static extern int SetProcessDpiAwareness(int v);
+    [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr mon, int type, out uint x, out uint y);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(Point p, uint flags);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
+
+    /// <summary>Draw at each screen's real scale (per-monitor v2), like the browser-based version did.</summary>
+    public static void MakeDpiAware()
+    {
+        try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return; } catch (Exception) { }
+        try { if (SetProcessDpiAwareness(2) == 0) return; } catch (Exception) { }
+        SetProcessDPIAware();
+    }
+
+    /// <summary>A forced scale for the off-screen checks (0 = use the screen's).</summary>
+    public static float Forced;
+
+    /// <summary>The scale of the screen under the mouse (1.25 at 125 %).</summary>
     public static float Scale()
     {
+        if (Forced > 0) return Forced;
+        try
+        {
+            var mon = MonitorFromPoint(Cursor.Position, 2);   // MONITOR_DEFAULTTONEAREST
+            if (GetDpiForMonitor(mon, 0, out var x, out _) == 0 && x > 0) return x / 96f;
+        }
+        catch (Exception) { }
         using var g = Graphics.FromHwnd(IntPtr.Zero);
         return g.DpiX / 96f;
+    }
+
+    /// <summary>The scale of the screen a window is on.</summary>
+    public static float ScaleOf(IntPtr h)
+    {
+        if (Forced > 0) return Forced;
+        try { var d = GetDpiForWindow(h); if (d > 0) return d / 96f; } catch (Exception) { }
+        return Scale();
+    }
+
+    public const int WM_DPICHANGED = 0x02E0;
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+    /// <summary>The new scale and the window rectangle Windows suggests in WM_DPICHANGED.</summary>
+    public static (float scale, Rectangle rect) DpiChanged(Message m)
+    {
+        float s = ((int)(long)m.WParam & 0xFFFF) / 96f;
+        var r = (RECT)Marshal.PtrToStructure(m.LParam, typeof(RECT));
+        return (Forced > 0 ? Forced : s, Rectangle.FromLTRB(r.L, r.T, r.R, r.B));
     }
 }
 

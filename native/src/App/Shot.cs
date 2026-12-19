@@ -33,7 +33,7 @@ public static class Shot
                     form.Show(); surface = form.Controls.OfType<Surface>().First();
                     if (arg != "") ((Dashboard)form).Go(arg);
                     break;
-                case "click": surface.TestClick(P()); break;
+                case "click": { using var _t = Perf.T("click " + arg); surface.TestClick(P()); } break;
                 case "dbl": surface.TestDoubleClick(P()); break;
                 case "move": surface.TestMove(P()); break;
                 case "drag": { var a = arg.Split(','); surface.TestDrag(new Point(int.Parse(a[0]), int.Parse(a[1])), new Point(int.Parse(a[2]), int.Parse(a[3]))); break; }
@@ -44,6 +44,7 @@ public static class Shot
                 {
                     // time full-window repaints the way the screen gets them (background + embers + UI layer)
                     int n = int.Parse(arg);
+                    Perf.LimitMs = 3;
                     var back = (form as Dashboard)?.Back;
                     using var bmp = new Bitmap(surface.Width, surface.Height, PixelFormat.Format32bppPArgb);
                     using var g = Graphics.FromImage(bmp);
@@ -53,7 +54,21 @@ public static class Shot
                     sw.Restart();
                     for (int i = 0; i < n; i++) surface.RenderTo(g);
                     var same = sw.Elapsed.TotalMilliseconds / n;
+                    sw.Restart();
+                    for (int i = 0; i < n; i++) { surface.InvalidateUi(null); surface.RenderTo(g); }
+                    var ui = sw.Elapsed.TotalMilliseconds / n;
+                    var parts = new System.Collections.Generic.List<string>();
+                    foreach (var w in Surface.Walk(surface.Root))
+                    {
+                        if (w == surface.Root || w.Kids.Count > 0 && !(w is CardW)) continue;
+                        var t0 = System.Diagnostics.Stopwatch.StartNew();
+                        for (int i = 0; i < 5; i++) w.Paint(g);
+                        var ms = t0.Elapsed.TotalMilliseconds / 5;
+                        if (ms > 0.8) parts.Add($"{w.GetType().Name} {ms:0.0}");
+                    }
+                    app.Log($"bench: whole UI redrawn {ui:0.0} ms; slow parts: {string.Join(", ", parts)}");
                     Console.WriteLine($"full repaint with a new glow colour: {full:0.0} ms; without: {same:0.0} ms ({surface.Width}x{surface.Height})");
+                    Perf.LimitMs = 40;
                     app.Log($"bench: recolour {full:0.0} ms, plain {same:0.0} ms");
                     break;
                 }

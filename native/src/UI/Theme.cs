@@ -73,7 +73,16 @@ public static class Th
         return new Font(Family, px, FontStyle.Bold, GraphicsUnit.Pixel);
     }
 
-    public static void ResetFonts() { foreach (var f in _fonts.Values) f.Dispose(); _fonts.Clear(); }
+    /// <summary>Forget the fonts (the scale changed). Old ones are not disposed: widgets still drawn may hold them.</summary>
+    public static void ResetFonts() => _fonts.Clear();
+
+    /// <summary>Change the scale for every window; returns true if it changed.</summary>
+    public static bool SetScale(float s)
+    {
+        if (s <= 0 || Math.Abs(s - S) < 0.001f) return false;
+        S = s; ResetFonts();
+        return true;
+    }
 
     // -- measuring ---------------------------------------------------------------------------
     static readonly Bitmap _mbmp = new(1, 1);
@@ -156,7 +165,26 @@ public static class Th
     }
 
     /// <summary>The card look: warm translucent gradient, thin ember border, top highlight, soft shadow (pre-rendered).</summary>
+    /// <summary>The card look: drawn once per size into a picture, then only copied (a card costs ~5 ms to draw).</summary>
     public static void Card(Graphics g, RectangleF r, float rad = 12, bool strong = false, bool shadow = true)
+    {
+        int pad = shadow ? (int)Math.Ceiling(Art.CardShadowPad * S) : 2;
+        var key = ((int)Math.Round(r.Width), (int)Math.Round(r.Height), rad, strong, shadow, S);
+        if (!_cards.TryGetValue(key, out var bmp))
+        {
+            if (_cards.Count > 48) { foreach (var b in _cards.Values) b.Dispose(); _cards.Clear(); }
+            bmp = new Bitmap(key.Item1 + pad * 2, key.Item2 + pad * 2, PixelFormat.Format32bppPArgb);
+            using (var bg = Graphics.FromImage(bmp)) { HQ(bg); CardDraw(bg, new RectangleF(pad, pad, key.Item1, key.Item2), rad, strong, shadow); }
+            _cards[key] = bmp;
+        }
+        var cm = g.CompositingMode; var im = g.InterpolationMode;
+        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+        g.DrawImage(bmp, new Rectangle((int)Math.Round(r.X) - pad, (int)Math.Round(r.Y) - pad, bmp.Width, bmp.Height), 0, 0, bmp.Width, bmp.Height, GraphicsUnit.Pixel);
+        g.InterpolationMode = im;
+    }
+    static readonly Dictionary<(int, int, float, bool, bool, float), Bitmap> _cards = new();
+
+    static void CardDraw(Graphics g, RectangleF r, float rad, bool strong, bool shadow)
     {
         rad = D(rad);
         if (shadow) Art.NineSlice(g, Art.CardShadow, Art.CardShadowPad, RectangleF.Inflate(r, Art.CardShadowPad * S, Art.CardShadowPad * S), S);
@@ -194,6 +222,24 @@ public static class Art
     }
 
     public static Bitmap CardShadow => Get("card_shadow.png");
+
+    /// <summary>A picture scaled once to an exact size (kept until a different size is asked for).</summary>
+    public static Bitmap Scaled(string name, Size size)
+    {
+        if (_scaled.TryGetValue(name, out var b) && b.Size == size) return b;
+        b?.Dispose();
+        var src = Get(name);
+        b = new Bitmap(Math.Max(1, size.Width), Math.Max(1, size.Height), PixelFormat.Format32bppPArgb);
+        using (var g = Graphics.FromImage(b))
+        {
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.DrawImage(src, new Rectangle(Point.Empty, b.Size));
+        }
+        _scaled[name] = b;
+        return b;
+    }
+    static readonly Dictionary<string, Bitmap> _scaled = new();
     public static int CardShadowPad = 40;
 
     public static Icon AppIcon()
@@ -242,4 +288,22 @@ public static class Art
             }
         g.InterpolationMode = old;
     }
+}
+
+/// <summary>Logs anything on the window thread that takes longer than 40 ms (it would feel like a freeze).</summary>
+public static class Perf
+{
+    public static Action<string> Log = _ => { };
+    public static double LimitMs = 40;
+    public readonly struct Timer : IDisposable
+    {
+        readonly string _name; readonly long _t0;
+        public Timer(string name) { _name = name; _t0 = System.Diagnostics.Stopwatch.GetTimestamp(); }
+        public void Dispose()
+        {
+            var ms = (System.Diagnostics.Stopwatch.GetTimestamp() - _t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            if (ms >= LimitMs) Log($"slow: {_name} {ms:0} ms");
+        }
+    }
+    public static Timer T(string name) => new(name);
 }

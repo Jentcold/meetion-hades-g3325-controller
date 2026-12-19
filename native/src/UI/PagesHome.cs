@@ -88,16 +88,24 @@ public sealed class MouseStage : W
         var photo = Art.Get("mouse.png");
         float k = st.Width / 600f, pad = 80 * k;
         var full = new RectangleF(st.X - pad, st.Y - pad, photo.Width * k, photo.Height * k);
-        g.DrawImage(Art.Get("mouse_shadow.png"), full);
         var size = Size.Round(full.Size);
-        if (_glow == null || _glowCol != _d.Glow || _glowSize != size)
+        var at = new Point((int)Math.Round(full.X), (int)Math.Round(full.Y));
+        var im = g.InterpolationMode;
+        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+        g.DrawImageUnscaled(Art.Scaled("mouse_shadow.png", size), at);
+        // the glow is a blur: a quarter-size tinted copy stretched looks the same and costs almost nothing
+        var small = new Size(Math.Max(8, size.Width / 4), Math.Max(8, size.Height / 4));
+        if (_glow == null || _glowCol != _d.Glow || _glowSize != small)
         {
             _glow?.Dispose();
-            _glow = Art.Tint(Art.Get("mouse_glow.png"), _d.Glow, 1, size);
-            _glowCol = _d.Glow; _glowSize = size;
+            _glow = Art.Tint(Art.Scaled("mouse_glow.png", small), _d.Glow);
+            _glowCol = _d.Glow; _glowSize = small;
         }
-        g.DrawImage(_glow, full.X, full.Y, size.Width, size.Height);
-        g.DrawImage(photo, full);
+        g.InterpolationMode = InterpolationMode.Bilinear;
+        g.DrawImage(_glow, new Rectangle(at, size), 0, 0, small.Width, small.Height, GraphicsUnit.Pixel);
+        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+        g.DrawImageUnscaled(Art.Scaled("mouse.png", size), at);
+        g.InterpolationMode = im;
         foreach (var n in Spots.Keys)
         {
             if (!Bindings.Buttons.ContainsValue(n)) continue;
@@ -354,25 +362,43 @@ public sealed class LightingControls
             if (captions) btn.Caption = Lt.SameColor && n == 0 ? "All" : $"{n + 1}";
             btn.Click = () =>
             {
+                // every pick goes into the draft at once, so Save works straight away (also while the picker is open)
                 var before = Lt.Colors.Select(c => (int[])c.Clone()).ToList();
+                bool wasDirty = _dr.Dirty; string wasNote = _dr.Note;
                 ColourPicker.Open(_d, btn, Lt.Colors[slot],
-                    input: c => { btn.Colour = Color.FromArgb(c[0], c[1], c[2]); btn.Invalidate(); if (Lt.SameColor) foreach (var o in Surface.Walk(parent).OfType<ColourBtn>()) { o.Colour = btn.Colour; o.Invalidate(); } },
-                    done: c =>
+                    input: c =>
                     {
-                        Lt.Colors = before;
-                        Lt.Colors[slot] = c;
                         if (Lt.SameColor) Lt.Colors = Lt.Colors.Select(_ => (int[])c.Clone()).ToList();
-                        Touch();
+                        else Lt.Colors[slot] = (int[])c.Clone();
+                        var colour = Color.FromArgb(c[0], c[1], c[2]);
+                        foreach (var o in Lt.SameColor ? Surface.Walk(parent).OfType<ColourBtn>() : new[] { btn }) { o.Colour = colour; o.Tip = Th.HexOf(c); o.Invalidate(); }
+                        DirtyInPlace();
                     },
-                    cancel: () => { foreach (var o in Surface.Walk(parent).OfType<ColourBtn>()) o.Invalidate(); _d.Rebuild(); });
+                    done: _ => { },
+                    cancel: () =>
+                    {
+                        Lt.Colors = before; _dr.Dirty = wasDirty; _dr.Note = wasNote;
+                        _d.BeginInvoke(new Action(_d.Rebuild));
+                    });
             };
         }
     }
 
+    Btn _save, _undo; Label _note;
+
+    /// <summary>Show "not saved yet" without rebuilding the page (a rebuild mid-pick would swallow the next click).</summary>
+    void DirtyInPlace()
+    {
+        _dr.Dirty = true; _dr.Note = "Not saved yet";
+        if (_save != null) { _save.Enabled = true; _save.Invalidate(); }
+        if (_undo != null) { _undo.Enabled = true; _undo.Invalidate(); }
+        if (_note != null) { _note.Text = "Not saved yet"; _note.Invalidate(); }
+    }
+
     void Actions(W parent, RectangleF r, bool small)
     {
-        var save = new Btn("Save", Save, BtnKind.Primary, small) { Enabled = _dr.Dirty };
-        var undo = new Btn("Undo changes", Undo, BtnKind.Normal, small) { Enabled = _dr.Dirty };
+        var save = _save = new Btn("Save", Save, BtnKind.Primary, small) { Enabled = _dr.Dirty };
+        var undo = _undo = new Btn("Undo changes", Undo, BtnKind.Normal, small) { Enabled = _dr.Dirty };
         if (small) { save.Small = false; undo.Small = false; }
         float h = Th.D(small ? 30 : 34);
         var row = new Row(r, 8);
@@ -380,7 +406,7 @@ public sealed class LightingControls
         save.B = row.Right(sw, h); undo.B = row.Right(uw, h);
         parent.Add(save); parent.Add(undo);
         var note = _dr.Dirty ? "Not saved yet" : (_compact ? (_dr.Note == "Saved" ? "Saved" : "") : (_dr.Note == "Saved" ? "Saved" : "All changes saved"));
-        parent.Add(new Label(note, Th.F(12), Th.Muted) { B = row.Rest() });
+        _note = parent.Add(new Label(note, Th.F(12), Th.Muted) { B = row.Rest() });
     }
 
     // -- Lighting page (full) -----------------------------------------------------------------

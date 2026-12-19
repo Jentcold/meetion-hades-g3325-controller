@@ -357,6 +357,7 @@ public sealed class Popup : ScrollView
     public Action Closed;
     public static Popup Show(W anchor, List<MenuItemW> items, float width, bool alignCenter = false, float maxRows = 7, float rowH = 38, float yOff = 6)
     {
+        using var _t = Perf.T("popup open");
         var host = anchor.Host;
         var a = anchor.Screen;
         float pad = Th.D(6), rh = Th.D(rowH), gap = Th.D(2);
@@ -374,7 +375,8 @@ public sealed class Popup : ScrollView
         foreach (var tf in Surface.Walk(host.Root).OfType<TextField>()) if (tf.Screen.IntersectsWith(p.B)) { tf.HiddenByPopup = true; }
         host.SyncBoxes();
         p.Fade = 0;
-        host.Anim.Run(110, t => { p.Fade = Anim.EaseOut(t); p.InvalidateAll(); });
+        var area = RectangleF.Inflate(p.B, Art.CardShadowPad * Th.S, Art.CardShadowPad * Th.S);
+        host.Anim.Run(110, t => { p.Fade = Anim.EaseOut(t); host.InvalidateUi(area); });
         host.InvalidateUi(null);
         return p;
     }
