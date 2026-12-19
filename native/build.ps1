@@ -20,7 +20,7 @@ $common = @('-nologo', '-langversion:latest', '-nostdlib', '-nullable:disable', 
 # Windows PowerShell mangles arguments with spaces, so the compiler gets them from a response file.
 function Invoke-Csc([string[]]$argList) {
     $rsp = Join-Path $bin 'csc.rsp'
-    ($argList | ForEach-Object { if ($_ -match '[\s]') { $k, $v = $_ -split ':', 2; if ($_ -match '^-[a-z0-9]+:') { "$k" + ':"' + $v + '"' } else { '"' + $_ + '"' } } else { $_ } }) |
+    ($argList | ForEach-Object { if ($_ -match '"') { $_ } elseif ($_ -match '[\s]') { $k, $v = $_ -split ':', 2; if ($_ -match '^-[a-z0-9]+:') { "$k" + ':"' + $v + '"' } else { '"' + $_ + '"' } } else { $_ } }) |
         Set-Content -Encoding utf8 $rsp
     & dotnet $csc -noconfig "@$rsp"
 }
@@ -34,7 +34,7 @@ if ($Test) {
 }
 
 $all = Get-ChildItem "$here\src" -Recurse -Filter *.cs | ForEach-Object FullName
-$res = Get-ChildItem "$here\art\out" -File -ErrorAction SilentlyContinue | ForEach-Object { "-resource:$($_.FullName),Hades.Art.$($_.Name)" }
+$res = Get-ChildItem "$here\art\out" -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -ne '.txt' } | ForEach-Object { '-resource:"' + $_.FullName + '",Hades.Art.' + $_.Name }
 $icon = "$here\art\out\app.ico"
 $iconArg = if (Test-Path $icon) { @("-win32icon:$icon") } else { @() }
 Invoke-Csc ($common + @('-target:winexe', "-out:$bin\HadesControlNative.exe") + $iconArg + $res + $all)
