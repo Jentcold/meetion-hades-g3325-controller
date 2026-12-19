@@ -68,6 +68,7 @@ public class W
     public virtual void OnDoubleClick(PointF p) { }
     public virtual bool OnWheel(int delta) => false;
     public virtual bool OnKey(KeyEventArgs e) => false;
+    public virtual bool OnKeyUp(KeyEventArgs e) => false;
     public virtual void OnFocus(bool on) { Invalidate(); }
     public virtual bool Interactive => false;
 
@@ -213,9 +214,15 @@ public class Surface : Control
 
     static readonly Graphics GraphicsCache = Graphics.FromHwnd(IntPtr.Zero);
 
+    static bool _inFade;
     static void PaintTree(Graphics g, W w, RectangleF clip)
     {
         if (!w.Visible) return;
+        if (!_inFade && w is CardW cw && cw.FadeBy != null)
+        {
+            float f = cw.FadeBy();
+            if (f < 0.999f) { PaintFaded(g, w, clip, f, Th.D(6) * (1 - f)); return; }
+        }
         var st = g.Save();
         if (w is ScrollView sv)
         {
@@ -235,6 +242,25 @@ public class Surface : Control
         foreach (var k in w.Kids) PaintTree(g, k, clip);
         w.PaintOver(g);
         g.Restore(st);
+    }
+
+    /// <summary>Draw a subtree into a picture and put it down see-through and a little lower (cards opening).</summary>
+    static void PaintFaded(Graphics g, W w, RectangleF clip, float alpha, float dy)
+    {
+        var pad = Art.CardShadowPad * Th.S;
+        var r = Rectangle.Round(RectangleF.Inflate(w.B, pad, pad));
+        if (r.Width < 1 || r.Height < 1 || alpha <= 0.01f) return;
+        using var bmp = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppPArgb);
+        using (var bg = Graphics.FromImage(bmp))
+        {
+            Th.HQ(bg);
+            bg.TranslateTransform(-r.X, -r.Y);
+            _inFade = true;
+            try { PaintTree(bg, w, w.B); } finally { _inFade = false; }
+        }
+        using var ia = new ImageAttributes();
+        ia.SetColorMatrix(new ColorMatrix { Matrix33 = alpha });
+        g.DrawImage(bmp, new Rectangle(r.X, (int)(r.Y + dy), r.Width, r.Height), 0, 0, r.Width, r.Height, GraphicsUnit.Pixel, ia);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -382,6 +408,24 @@ public class Surface : Control
     }
 
     protected override bool IsInputKey(Keys k) => true;
+
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        base.OnKeyUp(e);
+        if (FocusedW != null && FocusedW.Shown && FocusedW.OnKeyUp(e)) { e.Handled = true; e.SuppressKeyPress = true; }
+    }
+
+    /// <summary>Parts of the window that Windows should treat as its frame (title-bar drag, resize edges).</summary>
+    public Func<Point, bool> OnHitCaption;
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x84 && OnHitCaption != null)
+        {
+            var p = PointToClient(new Point(unchecked((short)(long)m.LParam), unchecked((short)((long)m.LParam >> 16))));
+            if (OnHitCaption(p)) { m.Result = (IntPtr)(-1); return; }   // HTTRANSPARENT: the window decides
+        }
+        base.WndProc(ref m);
+    }
     public void KeyFallbackEsc() => KeyFallback(new KeyEventArgs(Keys.Escape));
 
     /// <summary>Repaint just these small areas straight to the screen (embers), without a full paint.</summary>

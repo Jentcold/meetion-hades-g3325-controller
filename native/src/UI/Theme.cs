@@ -61,8 +61,16 @@ public static class Th
     {
         var key = (cssPx * S, bold);
         if (!_fonts.TryGetValue(key, out var f))
-            _fonts[key] = f = new Font(Family, cssPx * S, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
+            _fonts[key] = f = bold ? Semibold(cssPx * S) : new Font(Family, cssPx * S, FontStyle.Regular, GraphicsUnit.Pixel);
         return f;
+    }
+
+    static Font Semibold(float px)
+    {
+        var f = new Font("Segoe UI Semibold", px, FontStyle.Regular, GraphicsUnit.Pixel);
+        if (f.Name == "Segoe UI Semibold") return f;
+        f.Dispose();
+        return new Font(Family, px, FontStyle.Bold, GraphicsUnit.Pixel);
     }
 
     public static void ResetFonts() { foreach (var f in _fonts.Values) f.Dispose(); _fonts.Clear(); }

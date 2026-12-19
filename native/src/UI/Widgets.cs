@@ -44,6 +44,9 @@ public class Label : W
 public sealed class H2 : Label
 {
     public H2(string t) : base(t.ToUpperInvariant(), Th.F(12, true), Th.Muted) { }
+    public bool Interactive2; public Action DoubleClick;
+    public override bool Interactive => Interactive2;
+    public override void OnDoubleClick(PointF p) => DoubleClick?.Invoke();
     public override void Paint(Graphics g)
     {
         // letter-spacing .07em: draw letter by letter
@@ -118,6 +121,7 @@ public sealed class IconBtn : W
 public class Chip : W
 {
     public string Text; public bool On; public Action Click; public Action Remove; public Color? Dot; public Brush DotBrush;
+    public Action<Graphics, RectangleF> DotPaint;
     public bool Center;
     public Chip(string text, bool on, Action click) { Text = text; On = on; Click = click; Cursor = Cursors.Hand; }
     Font Font => Th.F(12);
@@ -133,12 +137,13 @@ public class Chip : W
         Th.Box(g, B, B.Height / 2, bg, border);
         var fg = On ? Color.White : Th.Text;
         float tw = Th.Measure(Text, Font).Width;
-        float dotW = Dot != null || DotBrush != null ? Th.D(17) : 0;
+        float dotW = Dot != null || DotBrush != null || DotPaint != null ? Th.D(17) : 0;
         float x = Center ? B.X + (B.Width - tw - dotW) / 2 : B.X + Th.D(11);
         if (dotW > 0)
         {
             var dr = new RectangleF(x, B.Y + (B.Height - Th.D(10)) / 2, Th.D(10), Th.D(10));
-            if (DotBrush != null) g.FillEllipse(DotBrush, dr); else Th.Dot(g, new PointF(dr.X + dr.Width / 2, dr.Y + dr.Height / 2), dr.Width / 2, Dot.Value);
+            if (DotPaint != null) DotPaint(g, dr);
+            else if (DotBrush != null) g.FillEllipse(DotBrush, dr); else Th.Dot(g, new PointF(dr.X + dr.Width / 2, dr.Y + dr.Height / 2), dr.Width / 2, Dot.Value);
             using var ring = new Pen(Color.FromArgb(51, 255, 255, 255), 1);
             g.DrawEllipse(ring, dr);
             x += dotW;
@@ -484,9 +489,12 @@ public sealed class ColourBtn : W
 public class CardW : W
 {
     public bool Strong, Shadow = true; public float Radius = 12;
+    public Func<float> FadeBy;
     public Color? Border;
+    public Color? Plain;          // a flat panel instead of the card look (the Save bar)
     public override void Paint(Graphics g)
     {
+        if (Plain != null) { Th.Box(g, B, Th.D(Radius), Plain.Value, Border ?? Th.PanelLine); return; }
         Th.Card(g, B, Radius, Strong, Shadow);
         if (Border != null) Th.Stroke(g, B, Th.D(Radius), Border.Value, Th.D(1));
     }
@@ -499,10 +507,17 @@ public sealed class Canvas : W
     public bool Hit;
     public Canvas(Action<Graphics, RectangleF> draw, bool hit = false) { Draw = draw; Hit = hit; }
     public override bool Interactive => Hit;
-    public Action<PointF> Down, DragTo, Up;
-    public override void OnDown(PointF p, MouseButtons b) => Down?.Invoke(p);
+    public Action<PointF> Down, DragTo, Up, Click;
+    public Action<PointF, MouseButtons> DownB, UpB;
+    public Func<KeyEventArgs, bool> KeyDown, KeyUp;
+    public bool CanFocus;
+    public override bool Focusable => CanFocus;
+    public override void OnDown(PointF p, MouseButtons b) { Down?.Invoke(p); DownB?.Invoke(p, b); }
     public override void OnDrag(PointF p) => DragTo?.Invoke(p);
-    public override void OnUp(PointF p, MouseButtons b) => Up?.Invoke(p);
+    public override void OnUp(PointF p, MouseButtons b) { Up?.Invoke(p); UpB?.Invoke(p, b); }
+    public override void OnClick(PointF p) => Click?.Invoke(p);
+    public override bool OnKey(KeyEventArgs e) => KeyDown?.Invoke(e) ?? false;
+    public override bool OnKeyUp(KeyEventArgs e) => KeyUp?.Invoke(e) ?? false;
     public override void Paint(Graphics g) => Draw(g, B);
 }
 

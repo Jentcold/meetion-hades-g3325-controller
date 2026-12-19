@@ -70,6 +70,7 @@ public sealed class HadesApp : ApplicationContext
         try { _log = new StreamWriter(new FileStream(Path.Combine(Dir, "hades-native.log"), FileMode.Append, FileAccess.Write, FileShare.ReadWrite)) { AutoFlush = true }; } catch (IOException) { }
         Log("start");
         Settings = new Settings(Path.Combine(Dir, "settings.json"));
+        ColourPicker.RecentFile = Path.Combine(Dir, "recent_colours.json");
         if (dryRun) Settings.DryRunThisRun = true;
         var store = new Store(Path.Combine(Dir, "profiles.json"), InitialState);
         Device = new MouseDevice(HidTransport.Open, dryRun: Settings.EffectiveDryRun, log: Log);
