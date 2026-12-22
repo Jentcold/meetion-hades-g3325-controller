@@ -26,6 +26,18 @@ public sealed class MouseDevice
     /// <summary>Throws to block writes (e.g. the vendor app is running, or first-run confirmation pending).</summary>
     public Action WriteGuard = () => { };
 
+    /// <summary>True while a mouse button is held. A profile switch or a new button table waits for it to be let go
+    /// (at most HeldMaxS): rewriting the buttons in the middle of a press can lose the release.</summary>
+    public Func<bool> ButtonHeld = () => false;
+    public const double HeldMaxS = 5, HeldPollS = 0.02;
+
+    // What the mouse was last given, per kind of setting, so a profile switch can skip what is already there.
+    readonly Dictionary<string, string> _sent = new();
+    int _sentEpoch; bool _sentDry;
+
+    /// <summary>Forget what the mouse holds: the next profile is sent whole (start, plug-in, wake-up, another app wrote to it).</summary>
+    public void ForgetSent() { lock (_sent) { _sent.Clear(); _sentEpoch++; } }
+
     readonly List<(string key, List<Packet> packets)> _pending = new();   // ordered; newest request at the back
     readonly object _cv = new();
     bool _busy;
@@ -46,6 +58,7 @@ public sealed class MouseDevice
     {
         try { _t?.Dispose(); } catch (Exception) { }
         _t = null;
+        ForgetSent();
     }
 
     public static void Check(IEnumerable<Packet> packets)
@@ -62,28 +75,77 @@ public sealed class MouseDevice
         }
     }
 
-    public void Send(IList<Packet> packets)
+    /// <summary>The kinds of setting that can be compared and sent on their own; null: always send.
+    /// The current DPI level is never skipped: the mouse's own DPI buttons change it.</summary>
+    static string KindOf(Packet p) => Protocol.Descramble(p.Data)[0] switch
+    {
+        0x01 => "rate", 0x12 => "matrix", 0x11 => "dpi", 0x0D or 0x10 => "lighting", _ => null,
+    };
+
+    /// <summary>Split into whole settings: a command with the data that follows it, and lighting effect + colours together.</summary>
+    static List<(string kind, List<Packet> packets)> Group(IEnumerable<Packet> packets)
+    {
+        var o = new List<(string kind, List<Packet> packets)>();
+        foreach (var p in packets)
+        {
+            var kind = p.Feature ? KindOf(p) : null;
+            bool joins = o.Count > 0 && (!p.Feature || kind != null && kind == o[o.Count - 1].kind);
+            if (joins) o[o.Count - 1].packets.Add(p); else o.Add((kind, new List<Packet> { p }));
+        }
+        return o;
+    }
+
+    void WaitForRelease()
+    {
+        for (double waited = 0; waited < HeldMaxS && ButtonHeld(); waited += HeldPollS) _sleep(HeldPollS);
+    }
+
+    /// <summary>Send packets, paced. With onlyChanged, settings the mouse already has are left out.</summary>
+    public void Send(IList<Packet> packets, bool onlyChanged = false)
     {
         Check(packets);
         WriteGuard();
         lock (_io)
         {
-            for (int n = 0; n < packets.Count; n++)
+            bool dry = DryRun;
+            lock (_sent) if (dry != _sentDry) { _sent.Clear(); _sentDry = dry; }
+            int n = 0; var clock = System.Diagnostics.Stopwatch.StartNew();
+            foreach (var (kind, group) in Group(packets))
             {
+                var now = string.Join("|", group.Select(p => p.Hex));
+                int epoch;
+                lock (_sent)
+                {
+                    if (onlyChanged && kind != null && _sent.TryGetValue(kind, out var had) && had == now) continue;
+                    if (kind != null) _sent.Remove(kind);          // unknown until all of it has arrived
+                    epoch = _sentEpoch;
+                }
                 if (n > 0) _sleep(GapS);
-                var p = packets[n];
-                if (DryRun) { _log($"[dry-run] {p.Kind}: {Protocol.SpacedHex(p.Data)}"); continue; }
-                try
+                if (onlyChanged || kind == "matrix") WaitForRelease();
+                for (int i = 0; i < group.Count; i++)
                 {
-                    var t = Transport();
-                    if (p.Feature) t.SendFeature(p.Data); else t.WriteOutput(p.Data);
+                    if (i > 0) _sleep(GapS);
+                    SendOne(group[i], dry);
+                    n++;
                 }
-                catch (Exception e) when (e is DeviceGone or System.IO.IOException or System.ComponentModel.Win32Exception)
-                {
-                    Drop();
-                    throw new DeviceGone(e.Message);
-                }
+                lock (_sent) if (kind != null && epoch == _sentEpoch) _sent[kind] = now;
             }
+            if (onlyChanged && !dry) _log($"profile sent: {n} of {packets.Count} packets in {clock.Elapsed.TotalSeconds:0.00} s");
+        }
+    }
+
+    void SendOne(Packet p, bool dry)
+    {
+        if (dry) { _log($"[dry-run] {p.Kind}: {Protocol.SpacedHex(p.Data)}"); return; }
+        try
+        {
+            var t = Transport();
+            if (p.Feature) t.SendFeature(p.Data); else t.WriteOutput(p.Data);
+        }
+        catch (Exception e) when (e is DeviceGone or System.IO.IOException or System.ComponentModel.Win32Exception)
+        {
+            Drop();
+            throw new DeviceGone(e.Message);
         }
     }
 
@@ -154,7 +216,7 @@ public sealed class MouseDevice
             _pending.RemoveAt(0);
             _busy = true;
         }
-        try { Send(packets); }
+        try { Send(packets, onlyChanged: key == "profile"); }
         catch (DeviceGone e)
         {
             _log($"mouse not reachable: {e.Message}");

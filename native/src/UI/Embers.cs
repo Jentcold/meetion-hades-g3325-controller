@@ -94,8 +94,7 @@ public sealed class Backdrop : IDisposable
     readonly Surface _s;
     readonly bool _glowOn, _embersOn;
     public readonly GlowState Glow = new();
-    Bitmap _scaled; Dib _cacheDib;
-    Bitmap _cache => _cacheDib?.Bmp;
+    Bitmap _scaled; Dib _cacheDib;       // _cacheDib only without the glow (tray panel)
     Color _cacheCol = Color.Empty;
     readonly FrameClock _timer;
     readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -120,7 +119,7 @@ public sealed class Backdrop : IDisposable
         Respawn(count);
     }
 
-    public void Dispose() { _timer.Dispose(); _scaled?.Dispose(); _cacheDib?.Dispose(); }
+    public void Dispose() { _timer.Dispose(); _scaled?.Dispose(); _scaled = null; _cacheDib?.Dispose(); _cacheDib = null; _bgPx = _alpha = _alpha0 = null; }
 
     public bool Moving => _embersOn && Glow.Animate && _s.Visible && _s.FindForm() is { WindowState: not FormWindowState.Minimized, Visible: true };
 
@@ -129,6 +128,7 @@ public sealed class Backdrop : IDisposable
     {
         if (Moving) { if (!_timer.Enabled) { _last = _clock.Elapsed.TotalSeconds; _timer.Start(); } return; }
         _timer.Stop();
+        Dib.Hurry = false;
         Glow.Snap(_clock.Elapsed.TotalSeconds);
         _cacheCol = Color.Empty;
         Publish(true);
@@ -176,15 +176,16 @@ public sealed class Backdrop : IDisposable
         foreach (var p in _ps) { p.Y -= p.Vy * (float)dt; if (p.Y < p.Top) Spawn(p, false); }
         Glow.Step(dt, now);
         var c = Glow.Colour;
-        // a big colour move (profile switch, colour cycle) is redrawn every frame at 30 fps so the fade is smooth;
-        // a slow drift (breathing) only every 0.4 s, which keeps idle use low
-        bool fast = _glowOn && (Glow.Fading || Far(c, _cacheCol, 5));
+        // the fade after a profile switch is redrawn every frame at 30 fps so the fade is smooth;
+        // the light's own movement (breathing, cycling) at most 10 times a second, which keeps idle use low
+        bool fast = _glowOn && Glow.Fading, drift = _glowOn && !fast && now - _cacheAt > 0.095 && Far(c, _cacheCol, 2);
         if (Glow.Fading) _fadeFrames++;
         else if (_fadeFrames > 0) { Perf.Log($"glow fade: {_fadeFrames} frames, slowest frame {_fadeWorst:0} ms, average {_fadeSum / _fadeFrames:0.0} ms, longest gap {_fadeGap:0} ms"); _fadeFrames = 0; _fadeWorst = _fadeSum = _fadeGap = 0; }
         if (_fadeFrames > 1) _fadeGap = Math.Max(_fadeGap, gap * 1000);
         int want = fast ? 33 : 50;
         if (_timer.Interval != want) _timer.Interval = want;
-        if (fast || _glowOn && Far(c, _cacheCol, 2) && now - _cacheAt > 0.4)
+        Dib.Hurry = fast;
+        if (fast || drift)
         {
             _cacheCol = Color.Empty;   // rebuild on the next paint: the whole window changes
             _s.Invalidate();
@@ -192,7 +193,7 @@ public sealed class Backdrop : IDisposable
             Publish(false);
             _s.Update();               // paint now, so frames land on the clock's even beat
             double took = (_clock.Elapsed.TotalSeconds - now) * 1000;
-            _fadeSum += took; _fadeWorst = Math.Max(_fadeWorst, took);
+            if (fast) _fadeSum += took; if (fast) _fadeWorst = Math.Max(_fadeWorst, took);
             return;
         }
         var rects = new List<Rectangle>(_ps.Count);
@@ -263,10 +264,13 @@ public sealed class Backdrop : IDisposable
             _stageIn = Rectangle.Empty;
         }
         var col = Glow.Colour;
-        if (_cache != null && _cache.Size == sz && (!_glowOn || !_cacheCol.IsEmpty)) return;
-        if (_cacheDib == null || _cacheDib.Size != sz) { _cacheDib?.Dispose(); _cacheDib = new Dib(sz.Width, sz.Height); }
-        if (!_glowOn) { using var g = Graphics.FromImage(_cache); g.CompositingMode = CompositingMode.SourceCopy; g.DrawImageUnscaled(_scaled, 0, 0); }
-        else Recolour(sz, col);
+        if (_glowOn ? !_cacheCol.IsEmpty : _cacheDib != null) return;
+        if (_glowOn) FoldStage(sz);
+        else
+        {
+            _cacheDib = new Dib(sz.Width, sz.Height);
+            using var g = Graphics.FromImage(_cacheDib.Bmp); g.CompositingMode = CompositingMode.SourceCopy; g.DrawImageUnscaled(_scaled, 0, 0);
+        }
         _cacheCol = col; _cacheAt = _clock.Elapsed.TotalSeconds;
     }
 
@@ -360,7 +364,7 @@ public sealed class Backdrop : IDisposable
         finally { _scaled.UnlockBits(bd); }
     }
 
-    void Recolour(Size sz, Color col)
+    void FoldStage(Size sz)
     {
         if (_bgPx == null || _alpha.Length != sz.Width * sz.Height) PrepareGlow(sz);
         else if (_stageIn != _stage)
@@ -368,21 +372,28 @@ public sealed class Backdrop : IDisposable
             var was = _stageIn; _stageIn = _stage;
             Fold(was, sz); Fold(_stage, sz);
         }
-        using var _t = Perf.T("recolour blend");
+    }
+
+    /// <summary>Paint one area of the background in the current colour straight into the frame.</summary>
+    void BlendInto(Dib frame, Rectangle r)
+    {
+        r.Intersect(new Rectangle(Point.Empty, frame.Size));
+        if (r.Width <= 0 || r.Height <= 0) return;
+        var col = _cacheCol;
         Dib.Flush();
         // colour * alpha / 255 for each of the 256 alphas, as whole pixels
         var add = new uint[256];
         for (int a = 0; a < 256; a++) add[a] = (uint)(col.R * a / 255) << 16 | (uint)(col.G * a / 255) << 8 | (uint)(col.B * a / 255);
-        var bits = _cacheDib.Bits; int w = sz.Width;
-        Dib.Rows(new Rectangle(Point.Empty, sz), y =>
+        var bits = frame.Bits; int w = frame.Width;
+        Dib.Rows(r, y =>
         {
             unsafe
             {
                 fixed (byte* s0 = _bgPx, a0 = _alpha)
                 fixed (uint* t = add)
                 {
-                    uint* s = (uint*)(s0 + y * _stride), d = (uint*)bits + (long)y * w, end = d + w;
-                    byte* a = a0 + y * w;
+                    uint* s = (uint*)(s0 + y * _stride) + r.X, d = (uint*)bits + (long)y * w + r.X, end = d + r.Width;
+                    byte* a = a0 + y * w + r.X;
                     while (d < end) *d++ = *s++ + t[*a++];
                 }
             }
@@ -401,10 +412,8 @@ public sealed class Backdrop : IDisposable
     bool PaintGdi(Dib frame, Rectangle clip)
     {
         EnsureCache();
-        if (_cacheDib == null) return false;
-        Dib.Flush();
-        Dib.Copy(frame.Hdc, clip, _cacheDib.Hdc);
-        Dib.Flush();
+        if (_glowOn) { if (_bgPx == null || _bgPx.Length != frame.Width * 4 * frame.Height) return false; BlendInto(frame, clip); }
+        else { if (_cacheDib == null) return false; Dib.Copy(frame.Hdc, clip, _cacheDib.Hdc); Dib.Flush(); }
         PaintEmbers(frame, clip);
         return true;
     }

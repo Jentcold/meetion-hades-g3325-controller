@@ -1,4 +1,4 @@
-﻿// Colours, fonts, sizes and drawing helpers: the same dark ember theme as ui/css/theme.css.
+// Colours, fonts, sizes and drawing helpers: the same dark ember theme as ui/css/theme.css.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -193,6 +193,8 @@ public static class Th
         _cardsUsed.Clear();
     }
 
+    public static void DropCards() { foreach (var b in _cards.Values) b.Dispose(); _cards.Clear(); _cardsUsed.Clear(); }
+
     static void CardDraw(Graphics g, RectangleF r, float rad, bool strong, bool shadow)
     {
         rad = D(rad);
@@ -229,6 +231,19 @@ public static class Art
         _cache[name] = b;
         return b;
     }
+
+    /// <summary>A picture's own size, without keeping the picture.</summary>
+    public static Size SizeOf(string name) { if (!_sizes.TryGetValue(name, out var s)) _sizes[name] = s = Get(name).Size; return s; }
+    static readonly Dictionary<string, Size> _sizes = new();
+
+    /// <summary>Forget the big originals: only their scaled copies are drawn. They are unpacked again if the window's size changes.</summary>
+    public static void DropOriginals()
+    {
+        foreach (var n in new[] { "bg.png", "mouse.png", "mouse_glow.png", "mouse_shadow.png" }) Drop(_cache, n);
+        foreach (var n in new[] { "mouse_glow.png", "mouse_shadow.png" }) Drop(_scaled, n);      // folded into the background
+    }
+    public static void DropAll() { foreach (var n in _cache.Keys.ToList()) Drop(_cache, n); foreach (var n in _scaled.Keys.ToList()) Drop(_scaled, n); }
+    static void Drop(Dictionary<string, Bitmap> d, string n) { if (d.TryGetValue(n, out var b)) { b.Dispose(); d.Remove(n); } }
 
     public static Bitmap CardShadow => Get("card_shadow.png");
 

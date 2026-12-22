@@ -41,6 +41,24 @@ public static class Shot
                 case "key": surface.TestKey((Keys)Enum.Parse(typeof(Keys), arg, true)); break;
                 case "wait": Pump(int.Parse(arg)); break;
                 case "perf": Perf.LimitMs = double.Parse(arg); break;
+                case "close": form.Close(); form = null; app.FreeMemorySoon(); break;
+                case "mem":
+                {
+                    using var me = System.Diagnostics.Process.GetCurrentProcess();
+                    app.Log($"memory {arg}: private {me.PrivateMemorySize64 / 1048576} MB, in RAM {me.WorkingSet64 / 1048576} MB, .NET heap {GC.GetTotalMemory(false) / 1048576} MB");
+                    break;
+                }
+                case "cpubench":
+                {
+                    // processor time (all cores together) of one full background redraw, as the breathing light causes
+                    int n = int.Parse(arg); surface.TestScreenPaint();
+                    using var me = System.Diagnostics.Process.GetCurrentProcess();
+                    var c0 = me.TotalProcessorTime; var w0 = System.Diagnostics.Stopwatch.StartNew();
+                    for (int i = 0; i < n; i++) { (form as Dashboard)?.Back.ForceRecolour(); surface.TestScreenPaint(); }
+                    me.Refresh();
+                    app.Log($"cpubench: {(me.TotalProcessorTime - c0).TotalMilliseconds / n:0.0} ms of processor time, {w0.Elapsed.TotalMilliseconds / n:0.0} ms real time per redraw");
+                    break;
+                }
                 case "switchbench":
                 {
                     // a profile switch: rebuild, then the glow moves to the new colour while the window repaints

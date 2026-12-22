@@ -74,7 +74,7 @@ public sealed class MouseStage : W
     {
         get
         {
-            var st = Stage; var photo = Art.Get("mouse.png");
+            var st = Stage; var photo = Art.SizeOf("mouse.png");
             float k = st.Width / 600f, pad = 80 * k;
             return new Rectangle((int)Math.Round(st.X - pad), (int)Math.Round(st.Y - pad), (int)Math.Round(photo.Width * k), (int)Math.Round(photo.Height * k));
         }

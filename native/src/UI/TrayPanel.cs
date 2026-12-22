@@ -190,7 +190,7 @@ public sealed class TrayPanel : Form
         {
             Opacity = 1 - t;
             Location = new Point(from.X, from.Y + (int)Math.Round(slide * t));
-        }, () => { if (!_shown) { Hide(); _closing = false; } });
+        }, () => { if (!_shown) { Hide(); _closing = false; _s.DropBuffers(); _app.FreeMemorySoon(); } });
     }
 
     protected override void OnDeactivate(EventArgs e)

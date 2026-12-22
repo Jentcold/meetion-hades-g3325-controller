@@ -192,11 +192,10 @@ public class Surface : Control
         foreach (var k in w.Kids.ToList()) foreach (var d in Walk(k)) yield return d;
     }
 
-    protected override void OnResize(EventArgs e)
-    {
-        base.OnResize(e);
-        _uiDib?.Dispose(); _uiDib = null; _frame?.Dispose(); _frame = null; _allDirty = true;
-    }
+    protected override void OnResize(EventArgs e) { base.OnResize(e); DropBuffers(); }
+
+    /// <summary>Free the window-sized pictures; the next paint makes them again.</summary>
+    public void DropBuffers() { _uiDib?.Dispose(); _uiDib = null; _frame?.Dispose(); _frame = null; _allDirty = true; }
 
     void EnsureUi()
     {

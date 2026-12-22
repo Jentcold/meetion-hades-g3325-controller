@@ -61,12 +61,13 @@ public sealed class Core
         _timers[key] = t;
     }
 
-    /// <summary>Send the whole active profile (launch, plug-in, resume, profile switch). Pending partial
-    /// changes are dropped first: the full upload replaces them.</summary>
-    public void ApplyActive()
+    /// <summary>Put the active profile on the mouse. A switch sends only the settings that differ from what the mouse
+    /// already has; with everything (launch, plug-in, wake-up) all of it goes. Pending partial changes are dropped first.</summary>
+    public void ApplyActive(bool everything = false)
     {
         lock (_lock)
         {
+            if (everything) _dev.ForgetSent();
             foreach (var t in _timers.Values) t.Dispose();
             _timers.Clear();
             _dev.DropPending(PartialKeys);

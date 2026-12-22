@@ -91,6 +91,8 @@ public sealed class HadesApp : ApplicationContext
         _presence = new PresenceMonitor(Probe, ResendAll);
         Device.OnGone = _presence.Rearm;                              // a failed write is redone on the next check
 
+        if (!headless) Device.ButtonHeld = () => new[] { 1, 2, 4, 5, 6 }.Any(k => (GetAsyncKeyState(k) & 0x8000) != 0);   // left, right, middle, side buttons
+
         if (headless) return;                                         // off-screen checks: no tray icon, no shortcut, no threads
         _icon = new NotifyIcon { Icon = Art.AppIcon(), Text = "Hades Control", Visible = true };
         _icon.MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) TogglePanel(); };
@@ -105,7 +107,29 @@ public sealed class HadesApp : ApplicationContext
         if (open) Post(OpenMain);
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [System.Runtime.InteropServices.DllImport("psapi.dll")] static extern bool EmptyWorkingSet(IntPtr process);
+
     void Fire() { Changed?.Invoke(); }
+
+    /// <summary>Back to just the tray icon: drop the pictures the windows used and hand the memory back to Windows.</summary>
+    void FreeMemory()
+    {
+        if (MainOpen || _panel is { Visible: true }) return;
+        Art.DropAll(); Th.DropCards();
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+        EmptyWorkingSet(GetCurrentProcess());
+    }
+    System.Windows.Forms.Timer _free;
+    /// <summary>Free memory shortly after the last window closes.</summary>
+    public void FreeMemorySoon()
+    {
+        if (Headless) { FreeMemory(); return; }
+        if (_free == null) { _free = new System.Windows.Forms.Timer { Interval = 1500 }; _free.Tick += (_, _) => { _free.Stop(); FreeMemory(); }; }
+        _free.Stop(); _free.Start();
+    }
 
     /// <summary>.NET compiles each method on first use, which made the first menu or page open stall.
     /// A couple of seconds after start, compile everything on a low-priority thread instead.</summary>
@@ -147,7 +171,7 @@ public sealed class HadesApp : ApplicationContext
     {
         Log("mouse ready; sending the active profile and macros");
         if (!Settings.FirstWriteOk) return;
-        Core.ApplyActive();
+        Core.ApplyActive(everything: true);
         Core.UploadAllMacros();
     }
 
@@ -253,7 +277,7 @@ public sealed class HadesApp : ApplicationContext
         if (_main == null || _main.IsDisposed)
         {
             _main = new Dashboard(this);
-            _main.FormClosed += (_, _) => { _main = null; GC.Collect(); };   // back to the tray; frees the window's memory
+            _main.FormClosed += (_, _) => { _main = null; FreeMemorySoon(); };
             _main.Show();
         }
         if (_main.WindowState == FormWindowState.Minimized) _main.WindowState = FormWindowState.Normal;

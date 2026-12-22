@@ -76,10 +76,13 @@ public sealed class Dib : IDisposable
         });
     }
 
-    /// <summary>Run a job for every row, on several cores when the area is big enough to be worth it.</summary>
+    /// <summary>Split big areas over several cores: quicker, but costs more processor time in all, so only during a fade.</summary>
+    public static bool Hurry;
+
+    /// <summary>Run a job for every row.</summary>
     public static void Rows(Rectangle r, Action<int> row)
     {
-        int parts = (long)r.Width * r.Height < 80000 ? 1 : Math.Min(Environment.ProcessorCount, 6);
+        int parts = !Hurry || (long)r.Width * r.Height < 80000 ? 1 : Math.Min(Environment.ProcessorCount, 6);
         if (parts <= 1) { for (int y = r.Top; y < r.Bottom; y++) row(y); return; }
         System.Threading.Tasks.Parallel.For(0, parts, i =>
         {

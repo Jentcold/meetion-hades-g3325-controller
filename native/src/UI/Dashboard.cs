@@ -87,7 +87,7 @@ public sealed class Dashboard : Form
     public List<Macro> Macros = new();
     public object OpenMacro;          // "new" or a slot number, for the Macros page
     public string ScrollTo;           // an anchor on the next page, like "dpi-levels"
-    readonly Timer _status = new() { Interval = 3000 }, _dpi = new() { Interval = 700 }, _toastT = new() { Interval = 2600 };
+    readonly Timer _status = new() { Interval = 3000 }, _dpi = new() { Interval = 700 }, _toastT = new() { Interval = 2600 }, _tidy = new() { Interval = 3000 };
     bool _vendor;
     ScrollView _main;
     readonly Toast _toast = new();
@@ -132,6 +132,7 @@ public sealed class Dashboard : Form
         _status.Tick += (_, _) => Poll();
         _dpi.Tick += (_, _) => { if (WindowState != FormWindowState.Minimized) App.FollowDpiOnce(); };
         _toastT.Tick += (_, _) => { _toastT.Stop(); S.Anim.Run(200, t => { _toast.Alpha = 1 - t; _toast.Invalidate(); }); };
+        _tidy.Tick += (_, _) => { _tidy.Stop(); Art.DropOriginals(); if (GC.GetTotalMemory(false) > 14 << 20) GC.Collect(); };
         App.Changed += OnChanged;
         App.DpiFollowed += OnDpi;
         Resize += (_, _) => { if (WindowState != FormWindowState.Minimized) Rebuild(); Back.Kick(); };
@@ -164,7 +165,7 @@ public sealed class Dashboard : Form
     {
         App.Changed -= OnChanged;
         App.DpiFollowed -= OnDpi;
-        _status.Dispose(); _dpi.Dispose(); _toastT.Dispose();
+        _status.Dispose(); _dpi.Dispose(); _toastT.Dispose(); _tidy.Dispose();
         Back.Dispose();
         foreach (var p in _pages.Values) p.Leave();
         base.OnFormClosed(e);
@@ -265,6 +266,7 @@ public sealed class Dashboard : Form
         S.Modal = modal;
         S.Rebuilt();
         SyncStage();
+        _tidy.Stop(); _tidy.Start();
     }
 
     /// <summary>Tell the background where the mouse picture is, so its shadow and glow go there.</summary>
