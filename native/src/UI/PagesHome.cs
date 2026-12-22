@@ -55,12 +55,9 @@ public sealed class MouseStage : W
     readonly Dashboard _d;
     readonly Action<int> _pick;
     public int Selected = -1;
-    Bitmap _glow; Color _glowCol; Size _glowSize;
     string _hot;
 
-    public MouseStage(Dashboard d, Action<int> pick) { _d = d; _pick = pick; d.GlowChanged += GlowMoved; }
-    public override void Detach() { _d.GlowChanged -= GlowMoved; _glow?.Dispose(); }
-    void GlowMoved() => Invalidate();
+    public MouseStage(Dashboard d, Action<int> pick) { _d = d; _pick = pick; }
     public override bool Interactive => true;
 
     RectangleF Stage
@@ -70,6 +67,16 @@ public sealed class MouseStage : W
             float s = Math.Min(Math.Min(B.Width * 0.58f, B.Height * 0.58f), Th.D(380));
             float h = s * 1004 / 1000f;
             return new RectangleF(B.X + (B.Width - s) / 2, B.Y + (B.Height - h) / 2, s, h);
+        }
+    }
+    /// <summary>The photo with the room its shadow and glow need around it.</summary>
+    public Rectangle Picture
+    {
+        get
+        {
+            var st = Stage; var photo = Art.Get("mouse.png");
+            float k = st.Width / 600f, pad = 80 * k;
+            return new Rectangle((int)Math.Round(st.X - pad), (int)Math.Round(st.Y - pad), (int)Math.Round(photo.Width * k), (int)Math.Round(photo.Height * k));
         }
     }
     PointF SpotAt(string n) { var st = Stage; var (x, y) = Spots[n]; return new PointF(st.X + st.Width * x / 100, st.Y + st.Height * y / 100); }
@@ -84,28 +91,9 @@ public sealed class MouseStage : W
 
     public override void Paint(Graphics g)
     {
-        var st = Stage;
-        var photo = Art.Get("mouse.png");
-        float k = st.Width / 600f, pad = 80 * k;
-        var full = new RectangleF(st.X - pad, st.Y - pad, photo.Width * k, photo.Height * k);
-        var size = Size.Round(full.Size);
-        var at = new Point((int)Math.Round(full.X), (int)Math.Round(full.Y));
-        var im = g.InterpolationMode;
-        g.InterpolationMode = InterpolationMode.NearestNeighbor;
-        g.DrawImageUnscaled(Art.Scaled("mouse_shadow.png", size), at);
-        // the glow is a blur: a quarter-size tinted copy stretched looks the same and costs almost nothing
-        var small = new Size(Math.Max(8, size.Width / 4), Math.Max(8, size.Height / 4));
-        if (_glow == null || _glowCol != _d.Glow || _glowSize != small)
-        {
-            _glow?.Dispose();
-            _glow = Art.Tint(Art.Scaled("mouse_glow.png", small), _d.Glow);
-            _glowCol = _d.Glow; _glowSize = small;
-        }
-        g.InterpolationMode = InterpolationMode.Bilinear;
-        g.DrawImage(_glow, new Rectangle(at, size), 0, 0, small.Width, small.Height, GraphicsUnit.Pixel);
-        g.InterpolationMode = InterpolationMode.NearestNeighbor;
-        g.DrawImageUnscaled(Art.Scaled("mouse.png", size), at);
-        g.InterpolationMode = im;
+        // only the photo: its shadow and coloured glow are part of the background (Backdrop.SetStage)
+        var full = Picture;
+        g.DrawImageUnscaled(Art.Scaled("mouse.png", full.Size), full.Location);
         foreach (var n in Spots.Keys)
         {
             if (!Bindings.Buttons.ContainsValue(n)) continue;

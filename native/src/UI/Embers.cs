@@ -97,15 +97,11 @@ public sealed class Backdrop : IDisposable
     Bitmap _scaled; Dib _cacheDib;
     Bitmap _cache => _cacheDib?.Bmp;
     Color _cacheCol = Color.Empty;
-    Bitmap[] _dots = Array.Empty<Bitmap>();
-    Color _dotCol = Color.Empty;
-    readonly Timer _timer = new() { Interval = 50 };
+    readonly FrameClock _timer;
     readonly Stopwatch _clock = Stopwatch.StartNew();
     double _last;
     readonly Random _rnd = new();
     readonly List<Ember> _ps = new();
-    readonly ImageAttributes _ia = new();
-    readonly ColorMatrix _cm = new();
     static readonly float[] Shades = { 0.8f, 1f, 1.15f, 1.3f };
     double _cacheAt;
     /// <summary>Called (at most twice a second) when the glow colour has moved: the mouse photo's glow follows it.</summary>
@@ -117,15 +113,14 @@ public sealed class Backdrop : IDisposable
     public Backdrop(Surface s, bool glow, bool embers, int count = 60)
     {
         _s = s; _glowOn = glow; _embersOn = embers;
-        s.PaintBack = Paint;
         s.PaintBackGdi = PaintGdi;
         s.Resize += (_, _) => { _scaled?.Dispose(); _scaled = null; _cacheDib?.Dispose(); _cacheDib = null; Respawn(count); };
         s.VisibleChanged += (_, _) => Kick();
-        _timer.Tick += (_, _) => Tick();
+        _timer = new FrameClock(s, Tick);
         Respawn(count);
     }
 
-    public void Dispose() { _timer.Dispose(); _scaled?.Dispose(); _cacheDib?.Dispose(); foreach (var d in _dots) d.Dispose(); _ia.Dispose(); }
+    public void Dispose() { _timer.Dispose(); _scaled?.Dispose(); _cacheDib?.Dispose(); }
 
     public bool Moving => _embersOn && Glow.Animate && _s.Visible && _s.FindForm() is { WindowState: not FormWindowState.Minimized, Visible: true };
 
@@ -176,7 +171,7 @@ public sealed class Backdrop : IDisposable
     void Tick()
     {
         if (!Moving) { Kick(); return; }
-        double now = _clock.Elapsed.TotalSeconds, dt = Math.Min(0.1, now - _last);
+        double now = _clock.Elapsed.TotalSeconds, gap = now - _last, dt = Math.Min(0.1, gap);
         _last = now;
         foreach (var p in _ps) { p.Y -= p.Vy * (float)dt; if (p.Y < p.Top) Spawn(p, false); }
         Glow.Step(dt, now);
@@ -185,7 +180,8 @@ public sealed class Backdrop : IDisposable
         // a slow drift (breathing) only every 0.4 s, which keeps idle use low
         bool fast = _glowOn && (Glow.Fading || Far(c, _cacheCol, 5));
         if (Glow.Fading) _fadeFrames++;
-        else if (_fadeFrames > 0) { Perf.Log($"glow fade: {_fadeFrames} frames, slowest paint {_fadeWorst:0} ms"); _fadeFrames = 0; _fadeWorst = 0; }
+        else if (_fadeFrames > 0) { Perf.Log($"glow fade: {_fadeFrames} frames, slowest frame {_fadeWorst:0} ms, average {_fadeSum / _fadeFrames:0.0} ms, longest gap {_fadeGap:0} ms"); _fadeFrames = 0; _fadeWorst = _fadeSum = _fadeGap = 0; }
+        if (_fadeFrames > 1) _fadeGap = Math.Max(_fadeGap, gap * 1000);
         int want = fast ? 33 : 50;
         if (_timer.Interval != want) _timer.Interval = want;
         if (fast || _glowOn && Far(c, _cacheCol, 2) && now - _cacheAt > 0.4)
@@ -194,6 +190,9 @@ public sealed class Backdrop : IDisposable
             _s.Invalidate();
             foreach (var p in _ps) p.Last = Rectangle.Empty;
             Publish(false);
+            _s.Update();               // paint now, so frames land on the clock's even beat
+            double took = (_clock.Elapsed.TotalSeconds - now) * 1000;
+            _fadeSum += took; _fadeWorst = Math.Max(_fadeWorst, took);
             return;
         }
         var rects = new List<Rectangle>(_ps.Count);
@@ -261,6 +260,7 @@ public sealed class Backdrop : IDisposable
             g.DrawImage(src, (sz.Width - w) / 2, (sz.Height - h) / 2, w, h);
             _cacheCol = Color.Empty;
             _bgPx = null;
+            _stageIn = Rectangle.Empty;
         }
         var col = Glow.Colour;
         if (_cache != null && _cache.Size == sz && (!_glowOn || !_cacheCol.IsEmpty)) return;
@@ -268,92 +268,125 @@ public sealed class Backdrop : IDisposable
         if (!_glowOn) { using var g = Graphics.FromImage(_cache); g.CompositingMode = CompositingMode.SourceCopy; g.DrawImageUnscaled(_scaled, 0, 0); }
         else Recolour(sz, col);
         _cacheCol = col; _cacheAt = _clock.Elapsed.TotalSeconds;
-        using var _t2 = Perf.T("ember dots");
-        if (_embersOn && Far(col, _dotCol, 3))
-        {
-            foreach (var d in _dots) d.Dispose();
-            var white = Art.Get("ember.png");
-            _dots = Shades.Select(f => Art.Tint(white, Shade(col, f), 1, new Size(24, 24))).ToArray();
-            _dotCol = col;
-        }
     }
 
-    // The glow is blended in by hand: the background's pixels and the glow's stretched shape are kept as
-    // plain arrays, so a new colour costs one pass over the pixels instead of a stretched GDI+ draw.
-    byte[] _bgPx, _alpha;
-    int[] _rowL, _rowR;
+    // The glow is blended in by hand: result = _bgPx + colour * _alpha, for every pixel. The mouse picture's shadow
+    // and its own glow are folded into the same two arrays, so they follow the colour for free in the same pass.
+    byte[] _bgPx, _alpha, _alpha0;            // _alpha0: the room glow alone, without the mouse
     int _stride;
+    Rectangle _stage, _stageIn;               // where the mouse picture is, and where it is folded in now
+
+    /// <summary>Where the mouse picture is on screen (empty: not on this page).</summary>
+    public void SetStage(Rectangle r)
+    {
+        if (r == _stage) return;
+        _stage = r;
+        _cacheCol = Color.Empty;
+        _s.Invalidate();
+    }
+
+    static byte[] Pixels(Bitmap b, out int stride)
+    {
+        var bd = b.LockBits(new Rectangle(Point.Empty, b.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+        stride = bd.Stride;
+        var px = new byte[stride * b.Height];
+        System.Runtime.InteropServices.Marshal.Copy(bd.Scan0, px, 0, px.Length);
+        b.UnlockBits(bd);
+        return px;
+    }
 
     void PrepareGlow(Size sz)
     {
         using var _t = Perf.T("prepare glow");
-        var rect = new Rectangle(Point.Empty, sz);
-        var bd = _scaled.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
-        _stride = bd.Stride;
-        _bgPx = new byte[_stride * sz.Height];
-        System.Runtime.InteropServices.Marshal.Copy(bd.Scan0, _bgPx, 0, _bgPx.Length);
-        _scaled.UnlockBits(bd);
-        using var mask = new Bitmap(sz.Width, sz.Height, PixelFormat.Format32bppArgb);
-        using (var g = Graphics.FromImage(mask))
+        using (var mask = new Bitmap(sz.Width, sz.Height, PixelFormat.Format32bppPArgb))
         {
-            g.InterpolationMode = InterpolationMode.HighQualityBilinear;
-            g.PixelOffsetMode = PixelOffsetMode.Half;
-            g.DrawImage(Art.Get("glow.png"), rect);
-        }
-        var md = mask.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-        var m = new byte[md.Stride * sz.Height];
-        System.Runtime.InteropServices.Marshal.Copy(md.Scan0, m, 0, m.Length);
-        mask.UnlockBits(md);
-        _alpha = new byte[sz.Width * sz.Height];
-        _rowL = new int[sz.Height]; _rowR = new int[sz.Height];
-        for (int y = 0; y < sz.Height; y++)
-        {
-            int l = sz.Width, r = -1;
-            for (int x = 0; x < sz.Width; x++)
+            using (var g = Graphics.FromImage(mask))
             {
-                byte a = m[y * md.Stride + x * 4 + 3];
-                _alpha[y * sz.Width + x] = a;
-                if (a != 0) { if (x < l) l = x; r = x; }
+                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                g.DrawImage(Art.Get("glow.png"), new Rectangle(Point.Empty, sz));
             }
-            _rowL[y] = l; _rowR[y] = r;
+            var m = Pixels(mask, out int ms);
+            _alpha0 = new byte[sz.Width * sz.Height];
+            for (int y = 0; y < sz.Height; y++)
+                for (int x = 0; x < sz.Width; x++) _alpha0[y * sz.Width + x] = m[y * ms + x * 4 + 3];
         }
+        _alpha = new byte[_alpha0.Length];
+        _bgPx = new byte[sz.Width * 4 * sz.Height];
+        _stride = sz.Width * 4;
+        _stageIn = _stage;
+        Fold(new Rectangle(Point.Empty, sz), sz);
+    }
+
+    /// <summary>Work out _bgPx and _alpha for one area: room, room glow, mouse shadow, mouse glow, in that order.</summary>
+    void Fold(Rectangle area, Size sz)
+    {
+        area.Intersect(new Rectangle(Point.Empty, sz));
+        if (area.Width <= 0 || area.Height <= 0) return;
+        byte[] sh = null, gl = null; int ss = 0;
+        var st = _stageIn;
+        if (st.Width > 0 && st.Height > 0)
+        {
+            sh = Pixels(Art.Scaled("mouse_shadow.png", st.Size), out ss);
+            gl = Pixels(Art.Scaled("mouse_glow.png", st.Size), out _);
+        }
+        var bd = _scaled.LockBits(new Rectangle(Point.Empty, sz), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+        var scan = bd.Scan0; int bs = bd.Stride, w = sz.Width;
+        try
+        {
+            Dib.Rows(area, y =>
+            {
+                unsafe
+                {
+                    byte* bg = (byte*)scan + y * bs;
+                    for (int x = area.Left; x < area.Right; x++)
+                    {
+                        int i = y * w + x, p = y * _stride + x * 4;
+                        float a = _alpha0[i] / 255f, keep = 1 - a;
+                        if (sh != null && st.Contains(x, y))
+                        {
+                            int q = (y - st.Y) * ss + (x - st.X) * 4 + 3;
+                            float s = 1 - sh[q] / 255f, g = gl[q] / 255f;
+                            a = a * s * (1 - g) + g;
+                            keep = keep * s * (1 - g);
+                        }
+                        _alpha[i] = (byte)(a * 255 + 0.5f);
+                        _bgPx[p] = (byte)(bg[x * 4] * keep); _bgPx[p + 1] = (byte)(bg[x * 4 + 1] * keep); _bgPx[p + 2] = (byte)(bg[x * 4 + 2] * keep);
+                        _bgPx[p + 3] = 255;
+                    }
+                }
+            });
+        }
+        finally { _scaled.UnlockBits(bd); }
     }
 
     void Recolour(Size sz, Color col)
     {
         if (_bgPx == null || _alpha.Length != sz.Width * sz.Height) PrepareGlow(sz);
-        using var _t = Perf.T("recolour blend");
-        int cb = col.B, cg = col.G, cr = col.R, w = sz.Width;
-        var rect = new Rectangle(Point.Empty, sz);
-        var bd = _cache.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
-        try
+        else if (_stageIn != _stage)
         {
-            if (bd.Stride != _stride) return;
+            var was = _stageIn; _stageIn = _stage;
+            Fold(was, sz); Fold(_stage, sz);
+        }
+        using var _t = Perf.T("recolour blend");
+        Dib.Flush();
+        // colour * alpha / 255 for each of the 256 alphas, as whole pixels
+        var add = new uint[256];
+        for (int a = 0; a < 256; a++) add[a] = (uint)(col.R * a / 255) << 16 | (uint)(col.G * a / 255) << 8 | (uint)(col.B * a / 255);
+        var bits = _cacheDib.Bits; int w = sz.Width;
+        Dib.Rows(new Rectangle(Point.Empty, sz), y =>
+        {
             unsafe
             {
-                fixed (byte* src = _bgPx, al = _alpha)
+                fixed (byte* s0 = _bgPx, a0 = _alpha)
+                fixed (uint* t = add)
                 {
-                    byte* dst = (byte*)bd.Scan0;
-                    Buffer.MemoryCopy(src, dst, (long)_stride * sz.Height, (long)_stride * sz.Height);
-                    for (int y = 0; y < sz.Height; y++)
-                    {
-                        int l = _rowL[y], r = _rowR[y];
-                        if (r < l) continue;
-                        byte* a = al + y * w + l;
-                        byte* p = dst + y * _stride + l * 4;
-                        for (int x = l; x <= r; x++, a++, p += 4)
-                        {
-                            int k = *a;
-                            if (k == 0) continue;
-                            p[0] = (byte)(p[0] + ((cb - p[0]) * k >> 8));
-                            p[1] = (byte)(p[1] + ((cg - p[1]) * k >> 8));
-                            p[2] = (byte)(p[2] + ((cr - p[2]) * k >> 8));
-                        }
-                    }
+                    uint* s = (uint*)(s0 + y * _stride), d = (uint*)bits + (long)y * w, end = d + w;
+                    byte* a = a0 + y * w;
+                    while (d < end) *d++ = *s++ + t[*a++];
                 }
             }
-        }
-        finally { _cache.UnlockBits(bd); }
+        });
     }
 
     static Color Shade(Color c, float f)
@@ -362,65 +395,67 @@ public sealed class Backdrop : IDisposable
         return Color.FromArgb(S(c.R), S(c.G), S(c.B));
     }
 
-    int _fadeFrames; double _fadeWorst;
+    int _fadeFrames; double _fadeWorst, _fadeSum, _fadeGap;
 
-    /// <summary>The fast path: copy the cached background with GDI, then draw the embers on top.</summary>
+    /// <summary>Copy the coloured background into the frame, then put the embers on top.</summary>
     bool PaintGdi(Dib frame, Rectangle clip)
     {
-        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         EnsureCache();
         if (_cacheDib == null) return false;
         Dib.Flush();
         Dib.Copy(frame.Hdc, clip, _cacheDib.Hdc);
         Dib.Flush();
-        if (_embersOn && Glow.Mode != "off" && _dots.Length > 0)
-        {
-            using var g = Graphics.FromImage(frame.Bmp);
-            g.SetClip(clip);
-            PaintEmbers(g, clip);
-        }
-        if (_fadeFrames > 0) _fadeWorst = Math.Max(_fadeWorst, (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+        PaintEmbers(frame, clip);
         return true;
     }
 
-    void Paint(Graphics g, Rectangle clip)
+    // ember shapes, one per size, as plain alpha values
+    readonly Dictionary<int, byte[]> _shape = new();
+    byte[] Shape(int n)
     {
-        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-        PaintInner(g, clip);
-        if (_fadeFrames > 0) _fadeWorst = Math.Max(_fadeWorst, (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+        if (_shape.TryGetValue(n, out var a)) return a;
+        using var b = new Bitmap(n, n, PixelFormat.Format32bppPArgb);
+        using (var g = Graphics.FromImage(b))
+        {
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.DrawImage(Art.Get("ember.png"), new Rectangle(0, 0, n, n));
+        }
+        var px = Pixels(b, out int st);
+        a = new byte[n * n];
+        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) a[y * n + x] = px[y * st + x * 4 + 3];
+        return _shape[n] = a;
     }
 
-    void PaintInner(Graphics g, Rectangle clip)
+    unsafe void PaintEmbers(Dib frame, Rectangle clip)
     {
-        EnsureCache();
-        if (_cache == null) { g.Clear(Th.Bg); return; }
-        var cm = g.CompositingMode;
-        g.CompositingMode = CompositingMode.SourceCopy;
-        g.DrawImage(_cache, clip, clip, GraphicsUnit.Pixel);
-        g.CompositingMode = cm;
-        PaintEmbers(g, clip);
-    }
-
-    void PaintEmbers(Graphics g, Rectangle clip)
-    {
-        if (!_embersOn || Glow.Mode == "off" || _dots.Length == 0) return;
-        float t = (float)_clock.Elapsed.TotalSeconds;
-        float H = _s.ClientSize.Height;
-        var im = g.InterpolationMode;
-        g.InterpolationMode = InterpolationMode.Bilinear;
+        if (!_embersOn || Glow.Mode == "off") return;
+        float t = (float)_clock.Elapsed.TotalSeconds, H = _s.ClientSize.Height;
+        var col = _cacheCol.IsEmpty ? Glow.Colour : _cacheCol;
+        clip.Intersect(new Rectangle(Point.Empty, frame.Size));
         foreach (var p in _ps)
         {
             float life = Math.Max(0, Math.Min(1, (p.Y - p.Top) / Math.Max(1, H - p.Top)));
             float a = 0.65f * life * (0.75f + 0.25f * (float)Math.Sin(t * p.Fr * 3 + p.Ph));
             if (a < 0.01f) continue;
             float x = p.X + (float)Math.Sin(t * p.Fr + p.Ph) * p.Sway, d = p.R * 6;
-            var r = new RectangleF(x - d, p.Y - d, d * 2, d * 2);
-            if (!r.IntersectsWith(clip)) continue;
-            _cm.Matrix33 = a;
-            _ia.SetColorMatrix(_cm);
-            var dot = _dots[p.S];
-            g.DrawImage(dot, Rectangle.Round(r), 0, 0, dot.Width, dot.Height, GraphicsUnit.Pixel, _ia);
+            int n = Math.Max(2, (int)Math.Round(d * 2)), x0 = (int)Math.Round(x - d), y0 = (int)Math.Round(p.Y - d);
+            var r = Rectangle.Intersect(new Rectangle(x0, y0, n, n), clip);
+            if (r.Width <= 0 || r.Height <= 0) continue;
+            var sh = Shape(n); var c = Shade(col, Shades[p.S]);
+            int k = (int)(a * 256);
+            for (int yy = r.Top; yy < r.Bottom; yy++)
+            {
+                byte* q = (byte*)frame.Bits + ((long)yy * frame.Width + r.Left) * 4;
+                int i = (yy - y0) * n + r.Left - x0;
+                for (int xx = r.Left; xx < r.Right; xx++, q += 4, i++)
+                {
+                    int m = sh[i] * k >> 8;
+                    if (m == 0) continue;
+                    q[0] = (byte)(q[0] + (c.B - q[0]) * m / 255);
+                    q[1] = (byte)(q[1] + (c.G - q[1]) * m / 255);
+                    q[2] = (byte)(q[2] + (c.R - q[2]) * m / 255);
+                }
+            }
         }
-        g.InterpolationMode = im;
     }
 }

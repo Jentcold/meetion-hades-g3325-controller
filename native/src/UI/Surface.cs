@@ -306,9 +306,8 @@ public class Surface : Control
             g.PixelOffsetMode = PixelOffsetMode.Half;
             PaintBack(g, clip);
         }
-        if (_uiDib != null) Dib.Blend(_frame.Hdc, clip, _uiDib.Hdc, UiAlpha);
-        if (_oldDib != null && _oldAlpha > 0.001f) Dib.Blend(_frame.Hdc, clip, _oldDib.Hdc, _oldAlpha);
-        Dib.Flush();
+        if (_uiDib != null) _frame.Over(_uiDib, clip, UiAlpha);
+        if (_oldDib != null && _oldAlpha > 0.001f) _frame.Over(_oldDib, clip, _oldAlpha);
         return true;
     }
 
@@ -457,7 +456,7 @@ public class Surface : Control
     public void PaintRects(List<Rectangle> rects)
     {
         if (rects.Count == 0 || !IsHandleCreated || !Visible) return;
-        if (_allDirty || !_dirty.IsEmpty(GraphicsCache)) { foreach (var r in rects) Invalidate(r); return; }
+        // (never Invalidate() these: Windows merges scattered spots into one near-full-window paint)
         EnsureUi();
         if (_uiDib == null) return;
         var hdc = Dib.GetDC(Handle);

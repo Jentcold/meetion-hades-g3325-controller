@@ -98,7 +98,6 @@ public sealed class Dashboard : Form
     public Func<KeyEventArgs, bool> ModalKey;
     Color _glow = Th.Accent;
     public Color Glow => _glow;
-    public event Action GlowChanged;
     public event Action DpiFollowed;
     bool _rebuildWanted;
     public LightDraft Draft;
@@ -121,7 +120,8 @@ public sealed class Dashboard : Form
         S = new Surface { Dock = DockStyle.Fill };
         Controls.Add(S);
         Back = new Backdrop(S, glow: true, embers: true);
-        Back.Published = c => { _glow = c; GlowChanged?.Invoke(); };
+        Back.Published = c => _glow = c;
+        S.OnScrolled += _ => SyncStage();
         _pages = new()
         {
             ["home"] = new HomePage(), ["buttons"] = new ButtonsPage(), ["macros"] = new MacrosPage(),
@@ -264,6 +264,16 @@ public sealed class Dashboard : Form
         root.Add(_toast);
         S.Modal = modal;
         S.Rebuilt();
+        SyncStage();
+    }
+
+    /// <summary>Tell the background where the mouse picture is, so its shadow and glow go there.</summary>
+    void SyncStage()
+    {
+        var m = Surface.Walk(S.Root).OfType<MouseStage>().FirstOrDefault();
+        var r = m?.Picture ?? Rectangle.Empty;
+        if (m != null) r.Offset(0, -(int)Math.Round(_main.Y));
+        Back.SetStage(r);
     }
 
     void LateRebuild(object s, EventArgs e) { ((Control)s).LostFocus -= LateRebuild; if (_rebuildWanted) BeginInvoke(new Action(Rebuild)); }
@@ -375,7 +385,7 @@ public sealed class Dashboard : Form
         _pages[PageName].Leave();
         PageName = page; ScrollTo = anchor;
         if (_main != null) _main.Y = 0;
-        S.CrossFade(() => { Rebuild(); _main.Y = Math.Min(_main.Y, _main.Max); });
+        S.CrossFade(() => { Rebuild(); _main.Y = Math.Min(_main.Y, _main.Max); SyncStage(); });
     }
 
     // -- menus ---------------------------------------------------------------------------------

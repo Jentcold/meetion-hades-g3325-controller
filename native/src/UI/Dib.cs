@@ -1,6 +1,6 @@
 // A picture that both drawing libraries can use: GDI+ draws into it through Bmp (premultiplied BGRA),
-// and Windows' own GDI copies and blends it through Hdc. GDI's BitBlt/AlphaBlend are several times
-// faster than GDI+ DrawImage for whole-window copies, which is what every frame of a glow fade needs.
+// Windows' own GDI copies it through Hdc, and Over() blends one onto another. Both are several times
+// faster than GDI+ DrawImage for whole windows, which is what every frame of a glow fade needs.
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -50,12 +50,42 @@ public sealed class Dib : IDisposable
     public static void Copy(IntPtr dst, Rectangle r, IntPtr src) => BitBlt(dst, r.X, r.Y, r.Width, r.Height, src, r.X, r.Y, 0x00CC0020);
     public static void CopyTo(IntPtr dst, Rectangle to, IntPtr src, Point from) => BitBlt(dst, to.X, to.Y, to.Width, to.Height, src, from.X, from.Y, 0x00CC0020);
 
-    /// <summary>Lay a premultiplied picture over another, optionally faded (alpha 0..1).</summary>
-    public static void Blend(IntPtr dst, Rectangle r, IntPtr src, float alpha = 1)
+    /// <summary>Lay a premultiplied picture of the same size over this one, optionally faded. Most of the UI layer is
+    /// empty, so skipping those pixels and splitting big areas over the processor's cores beats AlphaBlend.</summary>
+    public unsafe void Over(Dib src, Rectangle r, float alpha = 1)
     {
-        int a = (int)Math.Round(Math.Max(0, Math.Min(1, alpha)) * 255);
-        if (a <= 0) return;
-        AlphaBlend(dst, r.X, r.Y, r.Width, r.Height, src, r.X, r.Y, r.Width, r.Height, (a << 16) | (1 << 24));   // AC_SRC_OVER, AC_SRC_ALPHA
+        r.Intersect(new Rectangle(Point.Empty, Size)); r.Intersect(new Rectangle(Point.Empty, src.Size));
+        int m = (int)Math.Round(Math.Max(0, Math.Min(1, alpha)) * 256);
+        if (r.Width <= 0 || r.Height <= 0 || m == 0) return;
+        Flush();
+        uint* d0 = (uint*)Bits, s0 = (uint*)src.Bits;
+        int dw = Width, sw = src.Width;
+        Rows(r, y =>
+        {
+            uint* d = d0 + (long)y * dw + r.X, s = s0 + (long)y * sw + r.X, end = d + r.Width;
+            for (; d < end; d++, s++)
+            {
+                uint p = *s;
+                if (p == 0) continue;
+                if (m != 256) p = (((p & 0xFF00FF) * (uint)m >> 8) & 0xFF00FF) | (((p >> 8 & 0xFF00FF) * (uint)m) & 0xFF00FF00);
+                uint a = p >> 24;
+                if (a == 255) { *d = p; continue; }
+                uint inv = 256 - (a + (a >> 7)), q = *d;
+                *d = p + ((((q & 0xFF00FF) * inv >> 8) & 0xFF00FF) | (((q >> 8 & 0xFF00FF) * inv) & 0xFF00FF00));
+            }
+        });
+    }
+
+    /// <summary>Run a job for every row, on several cores when the area is big enough to be worth it.</summary>
+    public static void Rows(Rectangle r, Action<int> row)
+    {
+        int parts = (long)r.Width * r.Height < 80000 ? 1 : Math.Min(Environment.ProcessorCount, 6);
+        if (parts <= 1) { for (int y = r.Top; y < r.Bottom; y++) row(y); return; }
+        System.Threading.Tasks.Parallel.For(0, parts, i =>
+        {
+            int y1 = r.Top + (int)((long)r.Height * (i + 1) / parts);
+            for (int y = r.Top + (int)((long)r.Height * i / parts); y < y1; y++) row(y);
+        });
     }
 
     /// <summary>GDI batches its work: call before GDI+ touches pixels GDI just wrote.</summary>
@@ -74,7 +104,6 @@ public sealed class Dib : IDisposable
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
     [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int rop);
     [DllImport("gdi32.dll")] static extern bool GdiFlush();
-    [DllImport("msimg32.dll")] static extern bool AlphaBlend(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int sw, int sh, int blend);
     [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hwnd, IntPtr hdc);
 }
