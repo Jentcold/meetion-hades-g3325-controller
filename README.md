@@ -84,4 +84,5 @@ modifier keys and media keys on buttons. Issues and pull requests welcome.
 
 ## License
 
-MIT
+[MIT](LICENSE) for the code. The mouse photo, the MeeTion logo and the sample profile files in
+`native/tests/fixtures/vendor` come from MeeTion and are not covered by it.
