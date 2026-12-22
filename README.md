@@ -7,6 +7,8 @@ lives quietly in the tray, and switches profiles by itself when a game is in fro
 > Not affiliated with or endorsed by MeeTion. Use at your own risk. The original app does not need to be
 > uninstalled, but close it before using this one: both talk to the mouse.
 
+![The home page: button list, mouse picture, DPI, polling rate and lighting](docs/screenshots/home.png)
+
 ## Features
 
 - **DPI**: one slider that steps through your DPI levels (levels editable, up to 8). It follows the
@@ -24,6 +26,16 @@ lives quietly in the tray, and switches profiles by itself when a game is in fro
 - **Tray panel**: DPI, polling rate and profile in a small panel. Open it from the tray icon or with a
   shortcut (Ctrl+Alt+H by default, changeable in Settings).
 - **Background** glow and embers follow your saved lighting colours.
+
+## Screenshots
+
+| Lighting | Buttons |
+|---|---|
+| ![Lighting page with effects and colours](docs/screenshots/lighting.png) | ![Buttons page with the mouse picture and button list](docs/screenshots/buttons.png) |
+
+| Profiles and settings | Tray panel |
+|---|---|
+| ![Settings page with profiles and linked games](docs/screenshots/settings.png) | <img src="docs/screenshots/tray-panel.png" width="300" alt="Tray panel with profile, DPI and polling rate"> |
 
 ## Download
 
